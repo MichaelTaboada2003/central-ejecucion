@@ -1,4 +1,4 @@
-import { AlertTriangle, AppWindow, Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, ChevronRight, CircleStop, FileCode2, FolderOpen, GitFork, HardDrive, KeyRound, LayoutDashboard, LoaderCircle, PackageOpen, Pin, Play, RefreshCw, RotateCcw, SquareTerminal, Terminal, Trash2 } from 'lucide-react'
+import { AlertTriangle, AppWindow, Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, ChevronRight, CircleStop, FileCode2, FolderOpen, GitFork, HardDrive, KeyRound, LayoutDashboard, LoaderCircle, PackageOpen, Pin, Play, RefreshCw, RotateCcw, Sparkles, SquareTerminal, Terminal, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api'
 import { formatDate } from '../../lib/format'
@@ -161,6 +161,7 @@ export function ProjectWorkspace({
     ['terminal', 'Terminal', SquareTerminal],
     ['antigravity', 'Antigravity IDE', AppWindow],
     ['codex', 'Codex', Bot],
+    ['claude', 'Claude', Sparkles],
   ] as const
 
   return (

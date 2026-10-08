@@ -99,7 +99,7 @@ pub struct CommandRequest {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct OpenToolRequest {
     pub project_id: String,
-    #[schemars(description = "finder, terminal, antigravity, or codex")]
+    #[schemars(description = "finder, terminal, antigravity, codex, or claude")]
     pub tool_id: String,
 }
 

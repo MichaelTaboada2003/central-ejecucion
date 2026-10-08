@@ -702,6 +702,7 @@ const mockIdeSettings: IdeSettings = {
   tools: [
     { id: 'antigravity', label: 'Antigravity IDE', command: 'agy', available: true },
     { id: 'codex', label: 'Codex', command: 'codex', available: true },
+    { id: 'claude', label: 'Claude', command: 'claude', available: true },
   ],
 }
 

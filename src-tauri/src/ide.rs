@@ -9,6 +9,7 @@ pub fn launch_tool(settings: &IdeSettings, tool_id: &str, project_path: &Path) -
         "terminal" => launch_terminal(project_path),
         "antigravity" => launch_antigravity(settings, project_path),
         "codex" => launch_codex(settings, project_path),
+        "claude" => launch_claude(settings, project_path),
         _ => launch_ide(settings, tool_id, project_path),
     }
 }
@@ -61,6 +62,47 @@ fn launch_codex(settings: &IdeSettings, project_path: &Path) -> Result<(), Strin
     }
     launch_ide(settings, "codex", project_path)
 }
+
+/// Claude Code es una CLI interactiva: necesita una terminal, así que se abre
+/// una ventana nueva en la carpeta del proyecto y se ejecuta `claude` en ella.
+fn launch_claude(settings: &IdeSettings, project_path: &Path) -> Result<(), String> {
+    let configured = settings.tools.iter().find(|tool| tool.id == "claude")
+        .and_then(|tool| tool.command.as_deref())
+        .map(str::trim)
+        .filter(|command| !command.is_empty())
+        .unwrap_or("claude");
+    validate_ide_command(configured)?;
+    let program = resolve_command(configured)
+        .ok_or_else(|| format!("No se encontró «{configured}» en PATH. Instala Claude Code o configura su ruta en Ajustes."))?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let shell_line = format!("cd {} && {}", shell_quote(&project_path.to_string_lossy()), shell_quote(&program));
+        let applescript = shell_line.replace('\\', "\\\\").replace('"', "\\\"");
+        return spawn("osascript", &[
+            "-e", &format!("tell application \"Terminal\" to do script \"{applescript}\""),
+            "-e", "tell application \"Terminal\" to activate",
+        ], project_path);
+    }
+    #[cfg(target_os = "linux")]
+    return spawn("x-terminal-emulator", &["--working-directory", project_path.to_string_lossy().as_ref(), "-e", &program], project_path);
+    #[cfg(target_os = "windows")]
+    return spawn("wt", &["-d", project_path.to_string_lossy().as_ref(), &program], project_path);
+    #[allow(unreachable_code)]
+    Err("Abrir Claude no está configurado para este sistema operativo.".into())
+}
+
+fn resolve_command(command: &str) -> Option<String> {
+    let candidate = Path::new(command);
+    if candidate.components().count() > 1 { return candidate.is_file().then(|| command.to_string()); }
+    std::env::split_paths(&crate::process::enhanced_path())
+        .map(|dir| dir.join(command))
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn shell_quote(value: &str) -> String { format!("'{}'", value.replace('\'', "'\\''")) }
 
 fn launch_finder(project_path: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]

@@ -216,7 +216,7 @@ export function SettingsModal({
               <Settings2 size={16} /> Editores e IDEs Locales
             </strong>
             <p className="modal-copy">
-              Configura el comando o ruta para Antigravity IDE (ej: <code>agy</code>) y Codex (ej: <code>codex</code>).
+              Configura el comando o ruta para Antigravity IDE (ej: <code>agy</code>) Codex (ej: <code>codex</code>) y Claude Code (ej: <code>claude</code>).
             </p>
             {tools.map((tool, index) => (
               <label key={tool.id}>
@@ -231,7 +231,7 @@ export function SettingsModal({
                         )
                       )
                     }
-                    placeholder={tool.id === 'antigravity' ? 'agy o ruta de app' : tool.id === 'codex' ? 'codex' : tool.id}
+                    placeholder={tool.id === 'antigravity' ? 'agy o ruta de app' : tool.id === 'codex' ? 'codex' : tool.id === 'claude' ? 'claude' : tool.id}
                   />
                   <span className={tool.available ? 'available' : 'unavailable'}>
                     {tool.available ? 'Disponible' : 'No detectado'}

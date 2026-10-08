@@ -55,7 +55,7 @@ Aplicación de escritorio **local-first** para registrar, supervisar, ejecutar y
 ### ⚡ Ejecución y Supervisión de Procesos
 - **Control de Servidores**: Inicia (`Run`), detiene y reinicia servidores de desarrollo en segundo plano.
 - **Logs en Tiempo Real**: Consola integrada con salida `stdout`/`stderr`, auto-scroll, filtrado y conteo de líneas.
-- **Lanzadores de Herramientas**: Abre cualquier proyecto directamente en **Finder**, **Terminal**, **VS Code**, **Cursor**, **Codex** o **Antigravity IDE**.
+- **Lanzadores de Herramientas**: Abre cualquier proyecto directamente en **Finder**, **Terminal**, **VS Code**, **Cursor**, **Codex**, **Claude Code** o **Antigravity IDE**.
 - **Gestión de Dependencias**: Visualiza dependencias instaladas y faltantes, con comandos de instalación inteligentes y fallbacks automáticos (`pnpm`, `npm`, `yarn`, `bun`, `pip`).
 - **Limpieza de Disco Segura**: Calcula el tamaño en disco de carpetas temporales (`node_modules`, `target`, `.venv`, `.next`, `dist`, `.cache`) y permite liberarlas con dry-run y confirmación explícita.
 

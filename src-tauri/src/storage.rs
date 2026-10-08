@@ -279,6 +279,14 @@ impl Storage {
             .optional().map_err(|error| format!("No se pudo leer los ajustes de IDE: {error}"))?;
         let tools = configured
             .and_then(|value| serde_json::from_str::<Vec<IdeConfig>>(&value).ok())
+            .map(|mut saved| {
+                // Ajustes guardados antes de añadir un lanzador nuevo no lo
+                // incluirían nunca; se completan con los que falten.
+                for default in default_ide_configs() {
+                    if !saved.iter().any(|tool| tool.id == default.id) { saved.push(default); }
+                }
+                saved
+            })
             .unwrap_or_else(default_ide_configs)
             .into_iter()
             .map(|mut tool| {
@@ -642,6 +650,12 @@ pub fn default_ide_configs() -> Vec<IdeConfig> {
             label: "Codex".into(),
             command: Some("codex".into()),
             available: Path::new("/Applications/Codex.app").exists() || Path::new("/opt/homebrew/bin/codex").exists() || command_available("codex"),
+        },
+        IdeConfig {
+            id: "claude".into(),
+            label: "Claude".into(),
+            command: Some("claude".into()),
+            available: command_available("claude"),
         },
     ]
 }
