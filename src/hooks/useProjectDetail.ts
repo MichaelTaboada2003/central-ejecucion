@@ -1,7 +1,7 @@
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, isTauri, mockLogs } from '../api'
-import { appendTerminalEntries, toTerminalEntries, type TerminalEntry } from '../lib/logs'
+import { pushLogEntries, seedProjectLogs } from '../lib/logStore'
 import type { CleanupPreview, DiskReport, LogEntry, ProjectDetail } from '../types'
 import type { NoticeKind } from './useNotices'
 
@@ -22,7 +22,6 @@ interface Options {
 export function useProjectDetail({ selectedId, clearSelection, loadProjects, notify }: Options) {
   const [detail, setDetail] = useState<ProjectDetail | null>(null)
   const [tab, setTab] = useState<Tab>('summary')
-  const [logs, setLogs] = useState<TerminalEntry[]>([])
   const [disk, setDisk] = useState<DiskReport | null>(null)
   const [cleanup, setCleanup] = useState<CleanupPreview | null>(null)
   const signature = useRef('')
@@ -55,7 +54,6 @@ export function useProjectDetail({ selectedId, clearSelection, loadProjects, not
     signature.current = ''
     if (selectedId) {
       setTab('summary')
-      setLogs([])
       setDisk(null)
       void loadDetail(selectedId)
     } else {
@@ -64,17 +62,15 @@ export function useProjectDetail({ selectedId, clearSelection, loadProjects, not
     }
   }, [selectedId, loadDetail])
 
-  // Una única suscripción para toda la vida de la app: el proyecto activo se
-  // lee de una referencia, así el listener no se recrea en cada selección.
+  // Una única suscripción para toda la vida de la app. Los lotes van al almacén
+  // de logs, que guarda un búfer por proyecto: la salida de un servidor ya no
+  // se pierde por estar mirando otro proyecto cuando llega.
   useEffect(() => {
     if (!isTauri) return
     let unlisten: (() => void) | undefined
     let disposed = false
     void listen<LogEntry[] | LogEntry>('project://log', ({ payload }) => {
-      const batch = Array.isArray(payload) ? payload : [payload]
-      const relevant = batch.filter(entry => entry.projectId === selectedIdRef.current)
-      if (!relevant.length) return
-      setLogs(current => appendTerminalEntries(current, toTerminalEntries(relevant)))
+      pushLogEntries(Array.isArray(payload) ? payload : [payload])
     }).then(value => {
       if (disposed) value()
       else unlisten = value
@@ -87,8 +83,8 @@ export function useProjectDetail({ selectedId, clearSelection, loadProjects, not
 
   useEffect(() => {
     if (isTauri) return
-    if (selectedId && mockLogs[selectedId]) setLogs(toTerminalEntries(mockLogs[selectedId]))
+    if (selectedId && mockLogs[selectedId]) seedProjectLogs(selectedId, mockLogs[selectedId])
   }, [selectedId])
 
-  return { detail, setDetail, tab, setTab, logs, setLogs, disk, setDisk, cleanup, setCleanup, loadDetail, selectedIdRef }
+  return { detail, setDetail, tab, setTab, disk, setDisk, cleanup, setCleanup, loadDetail, selectedIdRef }
 }

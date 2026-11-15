@@ -1,19 +1,10 @@
 import {
   AlertTriangle,
-  Archive,
-  ArchiveRestore,
   Check,
-  CloudOff,
   Command,
   Database,
-  HardDrive,
-  KeyRound,
-  LayoutDashboard,
-  Pin,
-  Plus,
   Radio,
   Search,
-  Settings2,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -29,7 +20,6 @@ import { useProjectSync } from './hooks/useProjectSync'
 import { GitHubLogo } from './components/GitHubLogo'
 import { Modal } from './components/Modal'
 import { LoadingScreen } from './components/Primitives'
-import { StatusDot } from './components/Status'
 import { Dashboard } from './features/dashboard/Dashboard'
 import { EnvVaultView } from './features/env/EnvVaultView'
 import { GitHubHubView } from './features/github/GitHubHubView'
@@ -40,7 +30,9 @@ import { Palette } from './features/modals/Palette'
 import { RegisterModal } from './features/modals/RegisterModal'
 import { SafeOffloadModal } from './features/modals/SafeOffloadModal'
 import { SettingsModal } from './features/modals/SettingsModal'
+import { PortRadarView } from './features/ports/PortRadarView'
 import { ProjectWorkspace } from './features/project/ProjectWorkspace'
+import { Sidebar, type ViewMode } from './features/shell/Sidebar'
 import type {
   GitHubRepo,
   IdeSettings,
@@ -56,11 +48,10 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [showArchivedSidebar, setShowArchivedSidebar] = useState(false)
   const [modal, setModal] = useState<Modal>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [ideSettings, setIdeSettings] = useState<IdeSettings | null>(null)
-  const [viewMode, setViewMode] = useState<'local' | 'github' | 'vault'>('local')
+  const [viewMode, setViewMode] = useState<ViewMode>('local')
   const [offloadCandidate, setOffloadCandidate] = useState<Project | null>(null)
   const [cloneCandidate, setCloneCandidate] = useState<GitHubRepo | null>(null)
   const [deleteCandidate, setDeleteCandidate] = useState<Project | null>(null)
@@ -73,12 +64,11 @@ export default function App() {
 
   const {
     projects, loading, loadProjects, togglePin, toggleArchive, refreshAll,
-    groups: { pinnedProjects, activeProjects, archivedProjects },
-    visibleProjects, stats,
+    groups, visibleProjects, stats,
   } = useProjects({ notify, onSelect: selectFirst, query: filter, statusFilter })
 
   const {
-    detail, tab, setTab, logs, setLogs, disk, setDisk, cleanup, setCleanup, loadDetail, selectedIdRef,
+    detail, tab, setTab, disk, setDisk, cleanup, setCleanup, loadDetail, selectedIdRef,
   } = useProjectDetail({ selectedId, clearSelection, loadProjects, notify })
 
   useProjectSync({ loadProjects, loadDetail, selectedIdRef })
@@ -109,6 +99,17 @@ export default function App() {
     window.addEventListener('keydown', onKeydown)
     return () => window.removeEventListener('keydown', onKeydown)
   }, [])
+
+  // Estables a propósito: son props de la barra lateral memoizada.
+  const navigate = useCallback((view: ViewMode) => {
+    setSelectedId(null)
+    setViewMode(view)
+  }, [])
+  const openProject = useCallback((projectId: string) => {
+    setSelectedId(projectId)
+    setViewMode('local')
+  }, [])
+  const openRegister = useCallback(() => setModal('register'), [])
 
   const handleSearchChange = (value: string) => {
     setFilter(value)
@@ -144,7 +145,6 @@ export default function App() {
 
   const handleToggleArchive = (project: Project, e?: React.MouseEvent) => {
     e?.stopPropagation()
-    if (!project.isArchived) setShowArchivedSidebar(true)
     return toggleArchive(project)
   }
 
@@ -244,7 +244,7 @@ export default function App() {
   const launchTool = (tool: string) =>
     detail && action(`tool:${tool}`, () => api.launchTool(detail.project.id, tool))
 
-  const refreshSettings = async () => {
+  const refreshSettings = useCallback(async () => {
     const [settings, cloneDir] = await Promise.all([
       api.getIdeSettings(),
       api.getDefaultCloneDir().catch(() => ''),
@@ -252,7 +252,8 @@ export default function App() {
     setIdeSettings(settings)
     setDefaultCloneDir(cloneDir)
     setModal('settings')
-  }
+  }, [])
+  const openSettings = useCallback(() => void refreshSettings().catch(reportError), [refreshSettings])
 
   const register = async (path: string, name: string, tags: string[]) => {
     await action('register', async () => {
@@ -378,248 +379,23 @@ export default function App() {
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-row">
-          <div className="brand-mark">
-            <Command size={18} />
-          </div>
-          <div className="brand-text">
-            <strong>Dev Command</strong>
-            <span>Center</span>
-          </div>
-          <span className="brand-version">v0.1.0</span>
-        </div>
-
-        <button className="add-project" onClick={() => setModal('register')}>
-          <Plus size={16} /> Registrar proyecto <kbd>⌘N</kbd>
-        </button>
-
-        <nav className="sidebar-nav">
-          <button
-            className={viewMode === 'local' && !selectedId ? 'nav-item active' : 'nav-item'}
-            onClick={() => {
-              setSelectedId(null)
-              setViewMode('local')
-            }}
-          >
-            <LayoutDashboard size={16} /> Panel Local
-            {projects.length ? (
-              <span className="badge-count" style={{ marginLeft: 'auto', fontSize: 11, background: 'var(--bg-surface-2)', padding: '2px 7px', borderRadius: 10, color: 'var(--accent-primary)' }}>
-                {projects.length}
-              </span>
-            ) : null}
-          </button>
-          <button
-            className={viewMode === 'github' && !selectedId ? 'nav-item active' : 'nav-item'}
-            onClick={() => {
-              setSelectedId(null)
-              setViewMode('github')
-            }}
-          >
-            <GitHubLogo size={16} /> GitHub
-            {github.status?.totalRepos ? (
-              <span className="badge-count" style={{ marginLeft: 'auto', fontSize: 11, background: 'var(--bg-surface-2)', padding: '2px 7px', borderRadius: 10, color: 'var(--accent-cyan)' }}>
-                {github.status.totalRepos}
-              </span>
-            ) : null}
-          </button>
-          {/* La bóveda aparece cuando hay algo guardado: un apartado
-              permanentemente vacío es ruido en la barra lateral, pero atarlo al
-              recuento de huérfanas dejaba la vista global inalcanzable para
-              quien no hubiera borrado nunca un proyecto. La insignia sigue
-              contando solo las huérfanas, que son las que piden atención. */}
-          {vault.totalCount > 0 && (
-            <button
-              className={viewMode === 'vault' && !selectedId ? 'nav-item active' : 'nav-item'}
-              onClick={() => {
-                setSelectedId(null)
-                setViewMode('vault')
-              }}
-              title="Todas las variables de entorno guardadas, por proyecto"
-            >
-              <KeyRound size={16} /> Bóveda de entorno
-              {vault.count > 0 && (
-                <span className="badge-count" style={{ marginLeft: 'auto', fontSize: 11, background: 'var(--accent-amber-subtle)', padding: '2px 7px', borderRadius: 10, color: 'var(--accent-amber)' }}>
-                  {vault.count}
-                </span>
-              )}
-            </button>
-          )}
-        </nav>
-
-        <section className="project-nav">
-          {pinnedProjects.length > 0 && (
-            <div className="project-section">
-              <div className="nav-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--accent-amber)' }}>
-                  <Pin size={11} fill="currentColor" /> FIJADOS
-                </span>
-                <span className="badge-count" style={{ fontSize: 10, padding: '1px 6px', background: 'rgba(245, 158, 11, 0.15)', color: 'var(--accent-amber)' }}>
-                  {pinnedProjects.length}
-                </span>
-              </div>
-              <div className="project-list">
-                {pinnedProjects.map(project => {
-                  const onGithub = isGitHubConnected(project)
-                  return (
-                    <div
-                      className={`project-nav-item ${selectedId === project.id ? 'selected' : ''}`}
-                      key={project.id}
-                      title={`${project.name} · ${onGithub ? 'Sincronizado con GitHub' : 'Solo en almacenamiento local'}`}
-                    >
-                      <button
-                        type="button"
-                        className="project-nav-open"
-                        onClick={() => {
-                          setSelectedId(project.id)
-                          setViewMode('local')
-                        }}
-                      >
-                        <StatusDot status={project.status} />
-                        <span className="project-nav-name">{project.name}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="sidebar-pin-btn active"
-                        onClick={e => handleTogglePin(project, e)}
-                        title="Desfijar proyecto"
-                      >
-                        <Pin size={12} fill="currentColor" />
-                      </button>
-                      {onGithub ? (
-                        <GitHubLogo size={13} color="var(--accent-cyan)" className="github-indicator-icon" />
-                      ) : (
-                        <HardDrive size={12} color="var(--text-tertiary)" className="local-indicator-icon" />
-                      )}
-                      {project.status === 'error' && <AlertTriangle size={13} color="var(--accent-rose)" />}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="project-section">
-            <div className="nav-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span>{pinnedProjects.length > 0 ? 'OTROS PROYECTOS' : 'PROYECTOS'}</span>
-              {activeProjects.length > 0 && (
-                <span className="badge-count" style={{ fontSize: 10, padding: '1px 6px', background: 'var(--bg-surface-2)' }}>
-                  {activeProjects.length}
-                </span>
-              )}
-            </div>
-            <div className="project-list">
-              {activeProjects.map(project => {
-                const onGithub = isGitHubConnected(project)
-                return (
-                  <div
-                    className={`project-nav-item ${selectedId === project.id ? 'selected' : ''}`}
-                    key={project.id}
-                    title={`${project.name} · ${onGithub ? 'Sincronizado con GitHub' : 'Solo en almacenamiento local'}`}
-                  >
-                    <button
-                      type="button"
-                      className="project-nav-open"
-                      onClick={() => {
-                        setSelectedId(project.id)
-                        setViewMode('local')
-                      }}
-                    >
-                      <StatusDot status={project.status} />
-                      <span className="project-nav-name">{project.name}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="sidebar-pin-btn"
-                      onClick={e => handleTogglePin(project, e)}
-                      title="Fijar proyecto al inicio"
-                    >
-                      <Pin size={12} />
-                    </button>
-                    {onGithub ? (
-                      <GitHubLogo size={13} color="var(--accent-cyan)" className="github-indicator-icon" />
-                    ) : (
-                      <HardDrive size={12} color="var(--text-tertiary)" className="local-indicator-icon" />
-                    )}
-                    {project.status === 'error' && <AlertTriangle size={13} color="var(--accent-rose)" />}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          {archivedProjects.length > 0 && (
-            <div className="project-section archived-section">
-              <div
-                className="nav-heading"
-                style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-                onClick={() => setShowArchivedSidebar(prev => !prev)}
-                title="Mostrar/ocultar proyectos archivados"
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--accent-indigo)' }}>
-                  <Archive size={11} /> ARCHIVADOS {showArchivedSidebar ? '▾' : '▸'}
-                </span>
-                <span className="badge-count" style={{ fontSize: 10, padding: '1px 6px', background: 'rgba(99, 102, 241, 0.15)', color: 'var(--accent-indigo)' }}>
-                  {archivedProjects.length}
-                </span>
-              </div>
-              {showArchivedSidebar && (
-                <div className="project-list">
-                  {archivedProjects.map(project => {
-                    const onGithub = isGitHubConnected(project)
-                    return (
-                      <div
-                        className={`project-nav-item archived ${selectedId === project.id ? 'selected' : ''}`}
-                        key={project.id}
-                        title={`${project.name} (Archivado) · ${onGithub ? 'Sincronizado con GitHub' : 'Solo en almacenamiento local'}`}
-                      >
-                        <button
-                          type="button"
-                          className="project-nav-open"
-                          onClick={() => {
-                            setSelectedId(project.id)
-                            setViewMode('local')
-                          }}
-                        >
-                          <StatusDot status={project.status} />
-                          <span className="project-nav-name">{project.name}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="sidebar-pin-btn active"
-                          onClick={e => handleToggleArchive(project, e)}
-                          title="Desarchivar proyecto"
-                          style={{ color: 'var(--accent-indigo)' }}
-                        >
-                          <ArchiveRestore size={12} />
-                        </button>
-                        {onGithub ? (
-                          <GitHubLogo size={13} color="var(--accent-cyan)" className="github-indicator-icon" />
-                        ) : (
-                          <HardDrive size={12} color="var(--text-tertiary)" className="local-indicator-icon" />
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        <div className="sidebar-footer">
-          <button className="nav-item" onClick={() => void refreshSettings()}>
-            <Settings2 size={16} /> Ajustes
-          </button>
-          <div className="local-first-card">
-            <CloudOff size={16} />
-            <div>
-              <strong>On-Demand Workspaces</strong>
-              <small>SQLite local · GitHub Cloud</small>
-            </div>
-          </div>
-        </div>
-      </aside>
+      <Sidebar
+        groups={groups}
+        totalProjects={projects.length}
+        selectedId={selectedId}
+        viewMode={viewMode}
+        githubRepoCount={github.status?.totalRepos ?? 0}
+        vaultTotal={vault.totalCount}
+        vaultOrphans={vault.count}
+        runningCount={stats.running}
+        isGitHubConnected={isGitHubConnected}
+        onNavigate={navigate}
+        onOpenProject={openProject}
+        onTogglePin={togglePin}
+        onToggleArchive={toggleArchive}
+        onRegister={openRegister}
+        onSettings={openSettings}
+      />
 
       <section className="main-area">
         <header className="topbar">
@@ -645,7 +421,7 @@ export default function App() {
               <div
                 className="system-status-chip"
                 style={{ cursor: 'pointer', opacity: 0.7 }}
-                onClick={() => void refreshSettings()}
+                onClick={() => openSettings()}
                 title="Configurar conexión con GitHub"
               >
                 <GitHubLogo size={13} />
@@ -684,7 +460,7 @@ export default function App() {
             <button className="command-button" onClick={() => setModal('palette')}>
               <Command size={14} /> Comandos <kbd>⌘K</kbd>
             </button>
-            <button className="avatar" aria-label="Ajustes" onClick={() => void refreshSettings()} style={{ overflow: 'hidden', padding: 0 }}>
+            <button className="avatar" aria-label="Ajustes" onClick={() => openSettings()} style={{ overflow: 'hidden', padding: 0 }}>
               {github.status?.avatarUrl ? (
                 <img
                   src={github.status.avatarUrl}
@@ -709,8 +485,6 @@ export default function App() {
               gitHubRepo={getGitHubRepo(activeDetail.project)}
               tab={tab}
               setTab={setTab}
-              logs={logs}
-              setLogs={setLogs}
               disk={disk}
               busy={busy}
               onBack={() => setSelectedId(null)}
@@ -727,6 +501,8 @@ export default function App() {
               onTogglePin={handleTogglePin}
               onToggleArchive={handleToggleArchive}
             />
+          ) : viewMode === 'ports' ? (
+            <PortRadarView onOpenProject={openProject} onNotify={notify} />
           ) : viewMode === 'vault' ? (
             <EnvVaultView
               snapshot={vault.snapshot}
@@ -757,7 +533,7 @@ export default function App() {
                 setViewMode('local')
               }}
               onSafeOffload={handleSafeOffload}
-              onOpenSettings={() => void refreshSettings()}
+              onOpenSettings={() => openSettings()}
               busy={busy}
             />
           ) : (
@@ -867,16 +643,24 @@ export default function App() {
           projects={projects}
           onClose={() => setModal(null)}
           onRegister={() => setModal('register')}
-          onSettings={() => void refreshSettings()}
+          onSettings={() => openSettings()}
           onDashboard={() => {
             setSelectedId(null)
             setViewMode('local')
             setModal(null)
           }}
           onGitHub={() => {
-            setSelectedId(null)
-            setViewMode('github')
+            navigate('github')
             setModal(null)
+          }}
+          onPorts={() => {
+            navigate('ports')
+            setModal(null)
+          }}
+          onToggleRun={project => {
+            setModal(null)
+            const fakeEvent = { stopPropagation() {} } as React.MouseEvent
+            void (project.status === 'running' ? handleQuickStop(project, fakeEvent) : handleQuickRun(project, fakeEvent))
           }}
           onVault={
             vault.totalCount > 0

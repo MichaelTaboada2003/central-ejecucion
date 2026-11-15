@@ -3,8 +3,11 @@ import {
   ChevronRight,
   KeyRound,
   LayoutDashboard,
+  CircleStop,
   Pin,
+  Play,
   Plus,
+  Radar,
   RefreshCw,
   Search,
   Settings2,
@@ -13,7 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '../../components/Modal'
 import { GitHubLogo } from '../../components/GitHubLogo'
 import { StatusDot } from '../../components/Status'
-import { normalizeSearchText, searchProjects } from '../../lib/projects'
+import { normalizeSearchText, projectKind, searchProjects } from '../../lib/projects'
 import type { Project } from '../../types'
 
 interface PaletteAction {
@@ -42,6 +45,8 @@ export function Palette({
   onDashboard,
   onGitHub,
   onVault,
+  onPorts,
+  onToggleRun,
   onRefreshAll,
   projects = [],
   onSelectProject,
@@ -52,6 +57,9 @@ export function Palette({
   onDashboard: () => void
   onGitHub?: () => void
   onVault?: () => void
+  onPorts?: () => void
+  /** Arranca o detiene el proyecto sin salir de la paleta (⌘↵). */
+  onToggleRun?: (project: Project) => void
   onRefreshAll?: () => void
   projects?: Project[]
   onSelectProject?: (projectId: string) => void
@@ -103,6 +111,19 @@ export function Palette({
       })
     }
 
+    if (onPorts) {
+      list.push({
+        id: 'ports',
+        label: 'Abrir el radar de puertos',
+        icon: <Radar size={15} color="var(--accent-primary)" />,
+        perform: () => {
+          onPorts()
+          onClose()
+        },
+        category: 'action',
+      })
+    }
+
     // Solo se ofrece si hay algo que rescatar: `App` pasa el manejador únicamente
     // cuando la bóveda tiene variables huérfanas.
     if (onVault) {
@@ -143,7 +164,7 @@ export function Palette({
     })
 
     return list
-  }, [onClose, onRegister, onDashboard, onGitHub, onVault, onRefreshAll, onSettings])
+  }, [onClose, onRegister, onDashboard, onGitHub, onVault, onPorts, onRefreshAll, onSettings])
 
   const filteredActions = useMemo(() => {
     const normalized = normalizeSearchText(query.trim())
@@ -183,6 +204,11 @@ export function Palette({
     setSelectedIndex(0)
   }, [query])
 
+  /** Un proyecto se puede arrancar o detener si hay proceso que controlar. */
+  const canToggleRun = (project: Project) =>
+    !!onToggleRun &&
+    (project.status === 'running' || (!!project.devCommand && projectKind(project) === 'service' && !project.isArchived))
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -197,9 +223,12 @@ export function Palette({
     } else if (e.key === 'Enter') {
       e.preventDefault()
       const item = allItems[selectedIndex]
-      if (item) {
-        item.perform()
+      if (!item) return
+      if ((e.metaKey || e.ctrlKey) && item.category === 'project' && canToggleRun(item.project)) {
+        onToggleRun?.(item.project)
+        return
       }
+      item.perform()
     } else if (e.key === 'Escape') {
       e.preventDefault()
       onClose()
@@ -292,10 +321,34 @@ export function Palette({
                         {project.path}
                       </small>
                     </div>
+                    {canToggleRun(project) && (
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        className={`palette-run ${project.status === 'running' ? 'stop' : ''}`}
+                        title={project.status === 'running' ? 'Detener (⌘↵)' : 'Iniciar (⌘↵)'}
+                        aria-label={`${project.status === 'running' ? 'Detener' : 'Iniciar'} ${project.name}`}
+                        onClick={event => {
+                          event.stopPropagation()
+                          onToggleRun?.(project)
+                        }}
+                      >
+                        {project.status === 'running' ? <CircleStop size={13} /> : <Play size={13} fill="currentColor" />}
+                      </span>
+                    )}
                     <ChevronRight size={14} className="palette-chevron" />
                   </button>
                 )
               })}
+            </div>
+          )}
+
+          {allItems.length > 0 && (
+            <div className="palette-hints" aria-hidden="true">
+              <span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>
+              <span><kbd>↵</kbd> abrir</span>
+              {onToggleRun && <span><kbd>⌘</kbd><kbd>↵</kbd> iniciar / detener</span>}
+              <span><kbd>esc</kbd> cerrar</span>
             </div>
           )}
 

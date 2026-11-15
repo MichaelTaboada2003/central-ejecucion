@@ -145,6 +145,20 @@ export interface PortInfo {
   listening: boolean
 }
 
+/** Un puerto TCP en escucha en la máquina, cruzado con el registro. */
+export interface ListeningPort {
+  port: number
+  pid: number
+  command: string
+  cwd: string | null
+  projectId: string | null
+  projectName: string | null
+  /** Lo lanzó el panel: se puede detener desde aquí. */
+  managed: boolean
+  /** Proyectos que declaran este puerto pero no son quienes lo ocupan. */
+  blockedProjects: string[]
+}
+
 export interface RunProjectRequest {
   projectId: string
   action: 'dev' | 'build' | 'test' | 'lint' | 'format' | 'typecheck' | 'install' | 'script' | 'notebook'

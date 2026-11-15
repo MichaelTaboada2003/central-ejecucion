@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600&display=swap');
-
 :root {
   --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -874,7 +872,7 @@ code, kbd, pre, .mono {
 
 .table-head, .table-row {
   display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) minmax(0, 1.1fr) minmax(0, 0.8fr) minmax(0, 0.8fr) 24px;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) minmax(0, 1.1fr) minmax(0, 0.7fr) minmax(0, 0.8fr) 116px;
   align-items: center;
   gap: var(--space-5);
   padding: 0 var(--space-6);
@@ -1091,6 +1089,18 @@ code, kbd, pre, .mono {
 @keyframes radar-ping {
   0% { transform: scale(0.8); opacity: 0.8; }
   100% { transform: scale(2.4); opacity: 0; }
+}
+
+/* En las filas densas de la barra lateral el halo a 2,4× (38 px) se salía de
+   la fila de 32 px y se veía cortado contra el borde. */
+.project-nav-item .status-dot.running::after {
+  inset: -3px;
+  animation-name: radar-ping-compact;
+}
+
+@keyframes radar-ping-compact {
+  0% { transform: scale(0.8); opacity: 0.7; }
+  100% { transform: scale(1.7); opacity: 0; }
 }
 
 @keyframes pulse-glow {
@@ -4564,7 +4574,7 @@ button.github-link-pill {
     grid-template-columns: repeat(2, 1fr);
   }
   .table-head, .table-row {
-    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr) 24px;
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr) 116px;
   }
   .table-head span:nth-child(5), .table-row > span:nth-child(5) {
     display: none;
@@ -5753,4 +5763,278 @@ button.github-link-pill {
   .env-file-row {
     flex-wrap: wrap;
   }
+}
+
+
+/* ==========================================================================
+   BARRA LATERAL: contadores (antes eran estilos en línea repetidos por fila)
+   ========================================================================== */
+.nav-count {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  background: var(--bg-surface-2);
+  color: var(--accent-primary);
+  font-variant-numeric: tabular-nums;
+}
+.nav-count.cyan { color: var(--accent-cyan); }
+.nav-count.amber { color: var(--accent-amber); background: var(--accent-amber-subtle); }
+.nav-count.live {
+  color: var(--accent-primary-hover);
+  background: var(--accent-primary-subtle);
+  box-shadow: inset 0 0 0 1px var(--accent-primary-border);
+}
+
+.nav-heading-label { display: flex; align-items: center; gap: 6px; }
+.nav-heading-label.amber, .nav-heading .nav-heading-count.amber { color: var(--accent-amber); }
+.nav-heading-label.indigo, .nav-heading .nav-heading-count.indigo { color: var(--accent-indigo); }
+.nav-heading .nav-heading-count.amber { background: var(--accent-amber-subtle); }
+.nav-heading .nav-heading-count.indigo { background: var(--accent-indigo-subtle); }
+.nav-heading-toggle { width: 100%; cursor: pointer; }
+.sidebar-pin-btn.archived { color: var(--accent-indigo); }
+
+/* El contenido fuera de pantalla no se maqueta ni se pinta hasta que se
+   acerca al viewport: con decenas de proyectos, la tabla y la barra lateral
+   dejaban de costar en cada repintado. */
+.project-nav-item { content-visibility: auto; contain-intrinsic-size: auto 32px; }
+.table-row { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+
+/* ==========================================================================
+   ACCIONES DE FILA
+   ========================================================================== */
+.row-actions, .port-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.row-action {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  transition: color var(--transition-fast), background-color var(--transition-fast), transform 120ms ease-out;
+}
+.row-action:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-surface-3); }
+.row-action:active:not(:disabled) { transform: scale(0.92); }
+.row-action:disabled { opacity: 0.4; cursor: not-allowed; }
+.row-action.amber:hover:not(:disabled), .row-action.amber.on { color: var(--accent-amber); }
+.row-action.indigo:hover:not(:disabled), .row-action.indigo.on { color: var(--accent-indigo); }
+.row-action.rose:hover:not(:disabled) { color: var(--accent-rose); background: var(--accent-rose-subtle); }
+
+.row-chevron { color: var(--text-tertiary); opacity: 0.5; margin-left: 4px; transition: transform var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast); }
+.table-row:hover .row-chevron { transform: translateX(3px); color: var(--accent-primary); opacity: 1; }
+
+.quick-run { height: 26px; padding: 0 8px; font-size: 11px; border-radius: var(--radius-xs); }
+.cell-mono { font-family: var(--font-mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* El foco de teclado no se veía en ninguna parte de la app. */
+:where(button, [role='button'], [role='row'], a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+.modal:focus { outline: none; }
+.table-row:focus-visible { outline-offset: -2px; background: var(--bg-glass-hover); }
+
+/* ==========================================================================
+   PALETA: iniciar / detener sin salir
+   ========================================================================== */
+.palette-run {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--accent-primary-hover);
+  background: var(--accent-primary-subtle);
+  border: 1px solid var(--accent-primary-border);
+  opacity: 0;
+  transition: opacity var(--transition-fast), transform 120ms ease-out;
+}
+.palette-run.stop { color: var(--accent-rose-hover); background: var(--accent-rose-subtle); border-color: var(--accent-rose-border); opacity: 1; }
+.palette-item:hover .palette-run, .palette-item.selected .palette-run { opacity: 1; }
+.palette-run:active { transform: scale(0.9); }
+
+.palette-hints {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 16px;
+  padding: 10px 8px 2px;
+  background: linear-gradient(180deg, transparent, #0e141f 40%);
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.palette-hints span { display: inline-flex; align-items: center; gap: 4px; }
+.palette-hints kbd { margin: 0; }
+
+/* ==========================================================================
+   RADAR DE PUERTOS
+   ========================================================================== */
+.port-spectrum {
+  margin-bottom: var(--space-6);
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, var(--bg-surface-1), var(--bg-surface-0));
+}
+
+.port-spectrum-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-5);
+  color: var(--text-tertiary);
+  font: 600 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+}
+.port-spectrum-head > span { display: inline-flex; align-items: center; gap: 6px; }
+.port-spectrum-legend { letter-spacing: 0; font-family: var(--font-sans); font-weight: 500; font-size: 11.5px; }
+.port-spectrum-legend i { width: 8px; height: 8px; border-radius: 50%; margin-left: 10px; }
+.port-spectrum-legend i.mine { background: var(--accent-primary); }
+.port-spectrum-legend i.conflict { background: var(--accent-amber); }
+.port-spectrum-legend i.system { background: var(--text-muted); }
+
+.port-spectrum-track {
+  position: relative;
+  height: 44px;
+  margin: 0 8px;
+  border-radius: var(--radius-sm);
+  overflow: visible;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 24px),
+    rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+/* Barrido del radar: una sola capa compuesta (transform), sin repintar nada. */
+.port-spectrum-sweep {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.port-spectrum-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 22%;
+  background: linear-gradient(90deg, transparent, rgba(16, 185, 129, 0.13) 85%, rgba(52, 211, 153, 0.5));
+  animation: port-sweep 4s linear infinite;
+  will-change: transform;
+}
+@keyframes port-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(460%); }
+}
+
+.port-spectrum-mark {
+  position: absolute;
+  top: calc(100% + 6px);
+  transform: translateX(-50%);
+  color: var(--text-muted);
+  font: 500 10px var(--font-mono);
+}
+.port-spectrum-mark::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 2px);
+  width: 1px;
+  height: 6px;
+  background: var(--border-prominent);
+}
+
+.port-blip {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 160ms var(--ease-spring), box-shadow 160ms ease-out;
+}
+/* Zona de clic generosa sin agrandar el punto. */
+.port-blip::after { content: ''; position: absolute; inset: -9px -4px; }
+.port-blip.mine { background: var(--accent-primary); box-shadow: 0 0 10px var(--accent-primary-glow); z-index: 2; }
+.port-blip.conflict { background: var(--accent-amber); box-shadow: 0 0 10px rgba(245, 158, 11, 0.45); z-index: 3; }
+.port-blip:hover, .port-blip.hot { transform: scale(1.7); z-index: 4; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.14); }
+
+.port-toolbar { align-items: center; margin-bottom: var(--space-4); }
+.port-search { width: 280px; }
+
+.port-table {
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--bg-surface-1), var(--bg-surface-0));
+}
+
+.port-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.8fr) 72px;
+  align-items: center;
+  gap: var(--space-5);
+  min-height: 56px;
+  padding: 8px var(--space-6);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  transition: background-color var(--transition-fast);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+.port-row:last-child { border-bottom: 0; }
+.port-row:not(.port-head):hover, .port-row.hot { background: var(--bg-glass-hover); }
+.port-row.conflict { box-shadow: inset 3px 0 0 var(--accent-amber); }
+.port-row.mine { box-shadow: inset 3px 0 0 var(--accent-primary); }
+
+.port-head {
+  min-height: 40px;
+  color: var(--text-tertiary);
+  font: 600 11px var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.port-number { font: 700 15px var(--font-mono); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.port-row.mine .port-number { color: var(--accent-primary-hover); }
+.port-row.conflict .port-number { color: var(--accent-amber); }
+
+.port-process { display: flex; flex-direction: column; min-width: 0; }
+.port-process strong { color: var(--text-primary); font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.port-process small { font: 500 11px var(--font-mono); color: var(--text-tertiary); }
+
+.port-owner { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.port-owner-link {
+  max-width: 100%;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-primary-hover);
+  background: var(--accent-primary-subtle);
+  border: 1px solid var(--accent-primary-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color var(--transition-fast);
+}
+.port-owner-link:hover { background: rgba(16, 185, 129, 0.22); }
+.port-owner-link em { font: 500 10px var(--font-mono); font-style: normal; opacity: 0.75; padding-left: 6px; border-left: 1px solid var(--accent-primary-border); }
+.port-owner-none { font-size: 12.5px; color: var(--text-tertiary); }
+.port-conflict { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--accent-amber); }
+.port-cwd { font: 400 11.5px var(--font-mono); color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .port-spectrum-sweep::after, .project-nav-item .status-dot.running::after { animation: none; }
+  .port-blip, .row-action, .palette-run { transition: none; }
 }

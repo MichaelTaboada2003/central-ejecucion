@@ -14,8 +14,6 @@ function montar(over: Partial<ProjectDetail> = {}) {
     detail: detalle(over),
     tab: 'summary' as const,
     setTab: vi.fn(),
-    logs: [],
-    setLogs: vi.fn(),
     disk: null,
     busy: null,
     onBack: vi.fn(),

@@ -111,7 +111,9 @@ pub fn get_project_detail(project_id: String, state: tauri::State<'_, AppState>)
             process_info = Some(ProcessInfo {
                 project_id: project_id.clone(),
                 pid,
-                started_at: project.created_at.clone(),
+                // No lo lanzó el panel: la hora real se le pregunta al sistema. Antes
+                // se mostraba la fecha de registro del proyecto como «hora de inicio».
+                started_at: crate::probe::process_started_at(pid).unwrap_or_else(|| Utc::now().to_rfc3339()),
                 command: project.dev_command.clone().unwrap_or_else(|| {
                     project.port.map(|p| format!("Servidor activo en puerto {p}")).unwrap_or_else(|| "Proceso activo".into())
                 }),

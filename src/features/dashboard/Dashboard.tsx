@@ -165,7 +165,17 @@ export function Dashboard({
                 <div
                   className="table-row"
                   key={project.id}
+                  role="row"
+                  tabIndex={0}
+                  aria-label={`Abrir ${project.name}`}
                   onClick={() => onSelect(project.id)}
+                  onKeyDown={e => {
+                    // Solo la propia fila: Enter sobre un botón interior es de ese botón.
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault()
+                      onSelect(project.id)
+                    }
+                  }}
                   style={{ cursor: 'pointer', opacity: project.isArchived ? 0.75 : 1 }}
                 >
                   <span className="project-cell">
@@ -224,8 +234,7 @@ export function Dashboard({
                     )}
                     {isRunning ? (
                       <button
-                        className="danger-outline"
-                        style={{ height: 26, padding: '0 8px', fontSize: 11, borderRadius: 4 }}
+                        className="danger-outline quick-run"
                         title="Detener servidor"
                         disabled={busy === `stop:quick:${project.id}`}
                         onClick={e => onQuickStop(project, e)}
@@ -234,8 +243,7 @@ export function Dashboard({
                       </button>
                     ) : project.devCommand && projectKind(project) === 'service' ? (
                       <button
-                        className="secondary"
-                        style={{ height: 26, padding: '0 8px', fontSize: 11, borderRadius: 4 }}
+                        className="secondary quick-run"
                         title="Iniciar servidor"
                         disabled={busy === `run:quick:${project.id}`}
                         onClick={e => onQuickRun(project, e)}
@@ -245,84 +253,39 @@ export function Dashboard({
                     ) : null}
                   </span>
 
-                  <span>{project.port ? `:${project.port}` : '—'}</span>
+                  <span className="cell-mono">{project.port ? `:${project.port}` : '—'}</span>
 
-                  <span>{formatBytes(project.diskSizeBytes)}</span>
+                  <span className="cell-mono">{formatBytes(project.diskSizeBytes)}</span>
 
-                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+                  <span className="row-actions">
                     <button
-                      className="icon-button"
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: project.isPinned ? 'var(--accent-amber)' : 'var(--text-tertiary)',
-                        padding: '4px',
-                        borderRadius: '4px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        transition: 'color 0.15s ease',
-                      }}
+                      className={`row-action amber ${project.isPinned ? 'on' : ''}`}
                       title={project.isPinned ? 'Desfijar proyecto' : 'Fijar proyecto al inicio'}
-                      onClick={e => {
-                        e.stopPropagation()
-                        onTogglePin(project, e)
-                      }}
-                      onMouseEnter={e => (e.currentTarget.style.color = 'var(--accent-amber)')}
-                      onMouseLeave={e => (e.currentTarget.style.color = project.isPinned ? 'var(--accent-amber)' : 'var(--text-tertiary)')}
+                      aria-label={`${project.isPinned ? 'Desfijar' : 'Fijar'} ${project.name}`}
+                      onClick={e => onTogglePin(project, e)}
                     >
                       <Pin size={15} fill={project.isPinned ? 'currentColor' : 'none'} />
                     </button>
                     <button
-                      className="icon-button"
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: project.isArchived ? 'var(--accent-indigo)' : 'var(--text-tertiary)',
-                        padding: '4px',
-                        borderRadius: '4px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        transition: 'color 0.15s ease',
-                      }}
+                      className={`row-action indigo ${project.isArchived ? 'on' : ''}`}
                       title={project.isArchived ? 'Restaurar de archivados' : 'Archivar proyecto'}
-                      onClick={e => {
-                        e.stopPropagation()
-                        onToggleArchive(project, e)
-                      }}
-                      onMouseEnter={e => (e.currentTarget.style.color = 'var(--accent-indigo)')}
-                      onMouseLeave={e => (e.currentTarget.style.color = project.isArchived ? 'var(--accent-indigo)' : 'var(--text-tertiary)')}
+                      aria-label={`${project.isArchived ? 'Restaurar' : 'Archivar'} ${project.name}`}
+                      onClick={e => onToggleArchive(project, e)}
                     >
                       {project.isArchived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
                     </button>
                     <button
-                      className="icon-button"
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: 'var(--text-tertiary)',
-                        padding: '4px',
-                        borderRadius: '4px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        transition: 'color 0.15s ease',
-                      }}
+                      className="row-action rose"
                       title="Eliminar o desregistrar proyecto"
+                      aria-label={`Eliminar ${project.name}`}
                       onClick={e => {
                         e.stopPropagation()
                         onDeleteProject(project)
                       }}
-                      onMouseEnter={e => (e.currentTarget.style.color = 'var(--accent-rose, #ef4444)')}
-                      onMouseLeave={e => (e.currentTarget.style.color = 'var(--text-tertiary)')}
                     >
                       <Trash2 size={15} />
                     </button>
-                    <ChevronRight size={18} style={{ opacity: 0.5 }} />
+                    <ChevronRight size={18} className="row-chevron" />
                   </span>
                 </div>
               )

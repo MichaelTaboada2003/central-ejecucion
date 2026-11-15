@@ -10,13 +10,13 @@ import { copyText } from '../../../lib/clipboard'
 export function ProcessesTab({
   project,
   logs,
-  setLogs,
+  onClearLogs,
   process,
   onNotify,
 }: {
   project: Project
   logs: TerminalEntry[]
-  setLogs: React.Dispatch<React.SetStateAction<TerminalEntry[]>>
+  onClearLogs: () => void
   process: ProcessInfo | null
   onNotify: (text: string, kind: 'success' | 'error' | 'info') => void
 }) {
@@ -119,7 +119,7 @@ export function ProcessesTab({
                 <button
                   className="icon-button"
                   title="Limpiar vista de logs"
-                  onClick={() => setLogs([])}
+                  onClick={onClearLogs}
                 >
                   <Trash2 size={13} />
                 </button>

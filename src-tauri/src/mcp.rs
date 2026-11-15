@@ -1084,7 +1084,7 @@ fn command_available(program: &str, cwd: &Path) -> bool {
 
 fn detect_all_listening_ports() -> HashMap<u16, Vec<(u32, String)>> {
     let mut map: HashMap<u16, Vec<(u32, String)>> = HashMap::new();
-    let Ok(output) = Command::new("lsof").args(["-iTCP", "-sTCP:LISTEN", "-n", "-P", "-F", "pcn"]).output() else {
+    let Ok(output) = Command::new(crate::probe::lsof_path()).args(["-iTCP", "-sTCP:LISTEN", "-n", "-P", "-F", "pcn"]).output() else {
         return map;
     };
     let Ok(stdout) = String::from_utf8(output.stdout) else {
@@ -1114,7 +1114,7 @@ fn detect_all_listening_ports() -> HashMap<u16, Vec<(u32, String)>> {
 
 fn is_project_running(project: &Project) -> Option<u32> {
     let port = project.port?;
-    let output = Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"]).output().ok()?;
+    let output = Command::new(crate::probe::lsof_path()).args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"]).output().ok()?;
     let stdout = String::from_utf8(output.stdout).ok()?;
     let canonical = Path::new(&project.canonical_path);
     for line in stdout.lines() {
@@ -1131,7 +1131,7 @@ fn is_project_running(project: &Project) -> Option<u32> {
 }
 
 fn get_process_cwd(pid: u32) -> Option<String> {
-    let output = Command::new("lsof").args(["-p", &pid.to_string(), "-a", "-d", "cwd", "-Fn"]).output().ok()?;
+    let output = Command::new(crate::probe::lsof_path()).args(["-p", &pid.to_string(), "-a", "-d", "cwd", "-Fn"]).output().ok()?;
     let stdout = String::from_utf8(output.stdout).ok()?;
     for line in stdout.lines() {
         if let Some(path) = line.strip_prefix('n') {

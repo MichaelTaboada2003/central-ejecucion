@@ -97,3 +97,11 @@ pub fn launch_project_tool(project_id: String, tool_id: String, state: tauri::St
 pub fn open_external_url(url: String) -> Result<(), String> {
     ide::open_url(&url)
 }
+
+/// Todos los puertos TCP en escucha de la máquina, con el proyecto dueño de
+/// cada uno y los proyectos a los que un proceso ajeno les ocupa el puerto.
+#[tauri::command(async)]
+pub fn list_listening_ports(state: tauri::State<'_, AppState>) -> Result<Vec<crate::probe::ListeningPort>, String> {
+    let projects = state.with_storage(|db| db.list_projects())?;
+    Ok(crate::probe::port_radar(&projects, &state.processes))
+}

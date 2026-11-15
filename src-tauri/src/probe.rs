@@ -16,11 +16,17 @@ use std::time::{Duration, Instant};
 /// en el mismo instante: la caché evita multiplicar procesos externos.
 const PROBE_TTL: Duration = Duration::from_millis(2_500);
 
+/// `lsof` vive en /usr/sbin, que no siempre está en el PATH de una app lanzada
+/// desde Finder.
+pub(crate) fn lsof_path() -> &'static str {
+    if cfg!(target_os = "macos") && Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "lsof" }
+}
+
 pub type PortMap = HashMap<u16, Vec<(u32, String)>>;
 
 pub fn detect_all_listening_ports() -> PortMap {
     let mut map: PortMap = HashMap::new();
-    let Ok(output) = Command::new("lsof").args(["-iTCP", "-sTCP:LISTEN", "-n", "-P", "-F", "pcn"]).output() else {
+    let Ok(output) = Command::new(lsof_path()).args(["-iTCP", "-sTCP:LISTEN", "-n", "-P", "-F", "pcn"]).output() else {
         return map;
     };
     let Ok(stdout) = String::from_utf8(output.stdout) else {
@@ -112,7 +118,7 @@ pub(crate) fn process_cwds(pids: &[u32]) -> HashMap<u32, String> {
     }
 
     let joined = missing.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    let queried = Command::new("lsof")
+    let queried = Command::new(lsof_path())
         .args(["-p", &joined, "-a", "-d", "cwd", "-Fpn"])
         .output()
         .ok()
@@ -145,8 +151,139 @@ pub(crate) fn process_cwds(pids: &[u32]) -> HashMap<u32, String> {
     resolved
 }
 
-pub(crate) fn paths_overlap(left: &Path, right: &Path) -> bool {
-    left == right || left.starts_with(right) || right.starts_with(left)
+/// ¿El proceso con directorio de trabajo `cwd` pertenece al proyecto?
+///
+/// Lo normal es que el proceso viva dentro de la carpeta del proyecto. El caso
+/// inverso —el proyecto dentro del `cwd`— cubre monorepos lanzados desde su
+/// raíz, pero solo si ese `cwd` es una carpeta de trabajo de verdad: un demonio
+/// del sistema corre con `cwd` `/` y «contenía» a todos los proyectos, así que
+/// el receptor de AirPlay de macOS (puerto 5000) hacía aparecer como «en
+/// ejecución» cualquier proyecto Flask detenido.
+pub(crate) fn paths_overlap(cwd: &Path, project: &Path) -> bool {
+    if cwd.starts_with(project) {
+        return true;
+    }
+    // `/`, `/Users` y `/Users/alguien` no son la raíz de ningún monorepo.
+    project.starts_with(cwd) && cwd.components().count() >= 4
+}
+
+/// Hora de arranque de un proceso cualquiera, deducida de lo que lleva vivo.
+pub(crate) fn process_started_at(pid: u32) -> Option<String> {
+    let output = Command::new("/bin/ps").args(["-o", "etime=", "-p", &pid.to_string()]).output().ok()?;
+    let seconds = parse_etime(String::from_utf8(output.stdout).ok()?.trim())?;
+    Some((chrono::Utc::now() - chrono::Duration::seconds(seconds)).to_rfc3339())
+}
+
+/// `ps -o etime` escribe `[[dd-]hh:]mm:ss`.
+fn parse_etime(text: &str) -> Option<i64> {
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<i64>().ok()?, clock),
+        None => (0, text),
+    };
+    let mut seconds = 0i64;
+    for part in clock.split(':') {
+        seconds = seconds * 60 + part.trim().parse::<i64>().ok()?;
+    }
+    Some(days * 86_400 + seconds)
+}
+
+/// Un puerto TCP en escucha y a quién pertenece.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningPort {
+    pub port: u16,
+    pub pid: u32,
+    pub command: String,
+    pub cwd: Option<String>,
+    /// Proyecto registrado desde cuya carpeta corre el proceso.
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+    /// El proceso lo lanzó el panel (se puede detener desde aquí).
+    pub managed: bool,
+    /// Proyectos que declaran este puerto pero no son quienes lo ocupan.
+    pub blocked_projects: Vec<String>,
+}
+
+/// Mapa completo de puertos en escucha cruzado con el registro de proyectos.
+pub fn port_radar(projects: &[Project], process_manager: &ProcessManager) -> Vec<ListeningPort> {
+    let ports_map = listening_ports();
+    let mut pids: Vec<u32> = ports_map.values().flatten().map(|(pid, _)| *pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    let cwds = process_cwds(&pids);
+
+    let mut rows = Vec::new();
+    for (&port, listeners) in ports_map.iter() {
+        let mut seen: Vec<u32> = Vec::new();
+        for (pid, command) in listeners {
+            // IPv4 e IPv6 aparecen como dos escuchas del mismo proceso.
+            if seen.contains(pid) {
+                continue;
+            }
+            seen.push(*pid);
+            let cwd = cwds.get(pid).cloned();
+            // Gana la carpeta más profunda: en un monorepo registrado junto a
+            // una de sus apps, el servidor es de la app, no de la raíz.
+            let owner = cwd.as_deref().and_then(|cwd| {
+                projects
+                    .iter()
+                    .filter(|project| paths_overlap(Path::new(cwd), Path::new(&project.canonical_path)))
+                    .max_by_key(|project| project.canonical_path.len())
+            });
+            let managed = owner.is_some_and(|project| process_manager.get(&project.id).is_some());
+            let blocked_projects = projects
+                .iter()
+                .filter(|project| project.port == Some(port) && !project.is_archived)
+                .filter(|project| owner.is_none_or(|owner| owner.id != project.id))
+                .map(|project| project.name.clone())
+                .collect();
+            rows.push(ListeningPort {
+                port,
+                pid: *pid,
+                command: command.clone(),
+                cwd,
+                project_id: owner.map(|project| project.id.clone()),
+                project_name: owner.map(|project| project.name.clone()),
+                managed,
+                blocked_projects,
+            });
+        }
+    }
+    rows.sort_by(|a, b| a.port.cmp(&b.port).then(a.pid.cmp(&b.pid)));
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_inside_the_project_belongs_to_it() {
+        assert!(paths_overlap(Path::new("/Users/ana/code/app"), Path::new("/Users/ana/code/app")));
+        assert!(paths_overlap(Path::new("/Users/ana/code/app/server"), Path::new("/Users/ana/code/app")));
+    }
+
+    #[test]
+    fn parses_ps_elapsed_time() {
+        assert_eq!(parse_etime("00:42"), Some(42));
+        assert_eq!(parse_etime("01:02:03"), Some(3_723));
+        assert_eq!(parse_etime("2-00:00:01"), Some(172_801));
+        assert_eq!(parse_etime(""), None);
+    }
+
+    #[test]
+    fn a_monorepo_root_can_own_a_nested_project() {
+        assert!(paths_overlap(Path::new("/Users/ana/code/mono"), Path::new("/Users/ana/code/mono/apps/web")));
+    }
+
+    #[test]
+    fn system_daemons_do_not_own_every_project() {
+        let project = Path::new("/Users/ana/code/flask-api");
+        assert!(!paths_overlap(Path::new("/"), project));
+        assert!(!paths_overlap(Path::new("/Users"), project));
+        assert!(!paths_overlap(Path::new("/Users/ana"), project));
+        assert!(!paths_overlap(Path::new("/Users/ana/code/otro"), project));
+    }
 }
 
 pub fn update_projects_status_batch(

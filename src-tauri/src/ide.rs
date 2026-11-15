@@ -143,12 +143,24 @@ fn spawn(program: &str, args: &[&str], working_directory: &Path) -> Result<(), S
 
 pub fn open_url(url: &str) -> Result<(), String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) { return Err("Solo se pueden abrir URLs HTTP(S) locales o explícitamente registradas.".into()); }
+    // Una app empaquetada hereda un PATH mínimo: en macOS se usa la ruta absoluta
+    // y se espera el resultado para no tragarse un fallo de `open`.
     #[cfg(target_os = "macos")]
-    return Command::new("open").arg(url).spawn().map(|_| ()).map_err(|error| format!("No se pudo abrir el navegador: {error}"));
+    return run_opener("/usr/bin/open", &[url]);
     #[cfg(target_os = "linux")]
-    return Command::new("xdg-open").arg(url).spawn().map(|_| ()).map_err(|error| format!("No se pudo abrir el navegador: {error}"));
+    return run_opener("xdg-open", &[url]);
     #[cfg(target_os = "windows")]
-    return Command::new("explorer").arg(url).spawn().map(|_| ()).map_err(|error| format!("No se pudo abrir el navegador: {error}"));
+    return run_opener("explorer", &[url]);
     #[allow(unreachable_code)]
     Err("Abrir URLs no está configurado para este sistema operativo.".into())
+}
+
+#[allow(dead_code)]
+fn run_opener(program: &str, args: &[&str]) -> Result<(), String> {
+    let output = Command::new(program).args(args).output()
+        .map_err(|error| format!("No se pudo abrir el navegador: {error}"))?;
+    // `explorer` devuelve 1 incluso cuando abre la URL correctamente.
+    if output.status.success() || cfg!(target_os = "windows") { return Ok(()); }
+    let detail = String::from_utf8_lossy(&output.stderr);
+    Err(format!("No se pudo abrir el navegador: {}", detail.trim()))
 }

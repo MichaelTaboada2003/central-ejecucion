@@ -5,7 +5,7 @@ import { formatDate } from '../../lib/format'
 import { kindMeta } from '../../lib/kindMeta'
 import { projectKind } from '../../lib/projects'
 import type { Tab } from '../../hooks/useProjectDetail'
-import type { TerminalEntry } from '../../lib/logs'
+import { clearProjectLogs, useProjectLogs } from '../../lib/logStore'
 import type { DiskReport, GitHubRepo, Project, ProjectDetail } from '../../types'
 import { GitHubLogo } from '../../components/GitHubLogo'
 import { InstallStrip } from '../../components/InstallProgress'
@@ -40,8 +40,6 @@ export function ProjectWorkspace({
   gitHubRepo,
   tab,
   setTab,
-  logs,
-  setLogs,
   disk,
   busy,
   onBack,
@@ -62,8 +60,6 @@ export function ProjectWorkspace({
   gitHubRepo?: GitHubRepo
   tab: Tab
   setTab: (tab: Tab) => void
-  logs: TerminalEntry[]
-  setLogs: React.Dispatch<React.SetStateAction<TerminalEntry[]>>
   disk: DiskReport | null
   busy: string | null
   onBack: () => void
@@ -84,6 +80,7 @@ export function ProjectWorkspace({
   onToggleArchive: (project: Project) => void
 }) {
   const { project, scan, process, recentCommands } = detail
+  const logs = useProjectLogs(project.id)
   // La bóveda se carga con el proyecto abierto, no al pisar la pestaña: la
   // insignia de «claves sin proteger» tiene que poder avisar antes de que nadie
   // entre a mirar.
@@ -226,10 +223,10 @@ export function ProjectWorkspace({
               <button
                 type="button"
                 className={`archive-btn ${project.isArchived ? 'archived' : ''}`}
-                onClick={() => {
-                  if (project.isPinned) onTogglePin(project)
-                  onToggleArchive(project)
-                }}
+                // Archivar ya desfija en el backend y en el parche optimista:
+                // lanzar además el «desfijar» disparaba dos peticiones en
+                // carrera y dos avisos seguidos.
+                onClick={() => onToggleArchive(project)}
                 title={project.isArchived ? 'Restaurar proyecto de archivados' : 'Archivar proyecto'}
               >
                 {project.isArchived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
@@ -439,7 +436,7 @@ export function ProjectWorkspace({
         <ProcessesTab
           project={project}
           logs={logs}
-          setLogs={setLogs}
+          onClearLogs={() => clearProjectLogs(project.id)}
           process={process}
           onNotify={onNotify}
         />

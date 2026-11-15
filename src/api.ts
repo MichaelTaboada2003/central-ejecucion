@@ -19,6 +19,7 @@ import type {
   GitHubAccountStatus,
   GitHubRepo,
   IdeSettings,
+  ListeningPort,
   LogEntry,
   PortInfo,
   ProcessInfo,
@@ -1010,6 +1011,38 @@ export const api = {
     const proj = memoryProjects.find(p => p.id === projectId)
     if (!proj?.port) return null
     return { port: proj.port, pid: 88567, listening: proj.status === 'running' }
+  },
+
+  listListeningPorts: async (): Promise<ListeningPort[]> => {
+    if (isTauri) return invoke<ListeningPort[]>('list_listening_ports')
+    // Demostración: los proyectos «en ejecución» ocupan su puerto, más unos
+    // cuantos procesos del sistema y uno ajeno que le pisa el puerto a otro.
+    const running = memoryProjects.filter(project => project.status === 'running' && project.port)
+    const rows: ListeningPort[] = running.map((project, index) => ({
+      port: project.port as number,
+      pid: 41200 + index * 137,
+      command: project.packageManager ? 'node' : 'python3.12',
+      cwd: project.canonicalPath,
+      projectId: project.id,
+      projectName: project.name,
+      managed: index % 2 === 0,
+      blockedProjects: [],
+    }))
+    const taken = new Set(rows.map(row => row.port))
+    const victim = memoryProjects.find(project => project.status !== 'running' && project.port && !taken.has(project.port) && !project.isArchived)
+    if (victim?.port) {
+      rows.push({ port: victim.port, pid: 73311, command: 'node', cwd: '/Users/apple/experimentos/otro-servidor', projectId: null, projectName: null, managed: false, blockedProjects: [victim.name] })
+      taken.add(victim.port)
+    }
+    const system: Array<[number, string, string | null]> = [
+      [5000, 'ControlCe', '/'], [7000, 'ControlCe', '/'], [5432, 'postgres', '/opt/homebrew/var/postgresql@16'],
+      [6379, 'redis-ser', '/opt/homebrew/var/db/redis'], [631, 'cupsd', '/'], [49152, 'rapportd', '/'], [57621, 'Spotify', '/'],
+    ]
+    for (const [port, command, cwd] of system) {
+      if (taken.has(port)) continue
+      rows.push({ port, pid: 300 + port % 900, command, cwd, projectId: null, projectName: null, managed: false, blockedProjects: memoryProjects.filter(p => p.port === port && !p.isArchived).map(p => p.name) })
+    }
+    return rows.sort((a, b) => a.port - b.port)
   },
 
   getGitHubStatus: async (customToken?: string): Promise<GitHubAccountStatus> => {
