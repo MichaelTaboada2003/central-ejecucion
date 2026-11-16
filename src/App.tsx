@@ -5,6 +5,7 @@ import {
   Database,
   Radio,
   Search,
+  Settings2,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -470,7 +471,7 @@ export default function App() {
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
               ) : (
-                'DC'
+                <Settings2 size={16} />
               )}
             </button>
           </div>

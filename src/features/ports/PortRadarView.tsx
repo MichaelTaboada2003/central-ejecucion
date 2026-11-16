@@ -129,7 +129,7 @@ export function PortRadarView({
           <section className="port-spectrum" aria-label="Espectro de puertos en escucha">
             <div className="port-spectrum-head">
               <span>
-                <Radar size={13} /> ESPECTRO TCP
+                <Radar size={13} /> Espectro TCP
               </span>
               <span className="port-spectrum-legend">
                 <i className="mine" /> Tus proyectos <i className="conflict" /> Conflicto <i className="system" /> Sistema y otros

@@ -73,9 +73,9 @@ export function GitHubHubView({
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="secondary" onClick={onRefresh} disabled={loading || !!busy}>
-            <RefreshCw size={15} className={loading ? 'spin' : ''} /> {loading ? 'Sincronizando…' : 'Actualizar Repos'}
+            <RefreshCw size={15} className={loading ? 'spin' : ''} /> {loading ? 'Sincronizando…' : 'Actualizar'}
           </button>
-          <button className="primary" onClick={onOpenSettings}>
+          <button className="secondary" onClick={onOpenSettings}>
             <Settings2 size={16} /> {status?.authenticated ? 'Ajustes' : 'Conectar GitHub'}
           </button>
         </div>
@@ -118,8 +118,8 @@ export function GitHubHubView({
                 : 'No se encontraron repositorios con ese criterio'}
             </p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <div className="search" style={{ maxWidth: 280, width: '100%' }}>
+          <div className="section-tools">
+            <div className="search">
               <Search size={15} />
               <input
                 value={query}

@@ -451,7 +451,7 @@ export function GitTab({
 
           {gitStatus.lastCommitMessage && (
             <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 10, fontSize: 12, color: 'var(--text-secondary)' }}>
-              <span style={{ color: 'var(--text-tertiary)', display: 'block', fontSize: 11, marginBottom: 2 }}>ÚLTIMO COMMIT</span>
+              <span style={{ color: 'var(--text-tertiary)', display: 'block', fontSize: 11, marginBottom: 2 }}>Último commit</span>
               <strong>{gitStatus.lastCommitMessage}</strong>
               <div style={{ display: 'flex', gap: 10, marginTop: 4, fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-tertiary)' }}>
                 <span>{gitStatus.lastCommitHash}</span>
@@ -467,7 +467,7 @@ export function GitTab({
           <h3 style={{ margin: 0, fontSize: 14 }}>Ramas del Proyecto</h3>
           {gitStatus.branches.length > 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 700, letterSpacing: '0.05em' }}>RAMAS LOCALES</span>
+              <span style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 500 }}>Ramas locales</span>
               {gitStatus.branches.map(b => (
                 <div
                   key={b}
@@ -477,7 +477,7 @@ export function GitTab({
                     justifyContent: 'space-between',
                     padding: '6px 10px',
                     borderRadius: 6,
-                    background: b === gitStatus.currentBranch ? 'rgba(16, 185, 129, 0.1)' : 'var(--bg-surface-2)',
+                    background: b === gitStatus.currentBranch ? 'var(--accent-primary-subtle)' : 'var(--bg-surface-2)',
                     border: `1px solid ${b === gitStatus.currentBranch ? 'var(--accent-primary-border)' : 'var(--border-subtle)'}`,
                     fontSize: 12,
                     fontFamily: 'var(--font-mono)',
@@ -487,7 +487,7 @@ export function GitTab({
                     <GitFork size={13} /> {b}
                   </span>
                   {b === gitStatus.currentBranch && (
-                    <span style={{ fontSize: 10, color: 'var(--accent-primary)', fontWeight: 600 }}>ACTIVA</span>
+                    <span style={{ fontSize: 10, color: 'var(--accent-primary)', fontWeight: 600 }}>actual</span>
                   )}
                 </div>
               ))}

@@ -41,8 +41,19 @@ beforeEach(() => vi.clearAllMocks())
 describe('Dashboard', () => {
   it('lista un proyecto por fila', () => {
     montar()
-    expect(screen.getByText('web')).toBeTruthy()
-    expect(screen.getByText('docs')).toBeTruthy()
+    const tabla = screen.getByRole('table')
+    expect(within(tabla).getByText('web')).toBeTruthy()
+    expect(within(tabla).getByText('docs')).toBeTruthy()
+  })
+
+  it('lo que está en marcha se muestra arriba, con su dirección y el botón de parar', async () => {
+    const usuario = userEvent.setup()
+    const { onQuickStop } = montar()
+    const enMarcha = screen.getByRole('region', { name: /en marcha ahora/i })
+    expect(within(enMarcha).getByText('web')).toBeTruthy()
+    expect(within(enMarcha).queryByText('api')).toBeNull()
+    await usuario.click(within(enMarcha).getByRole('button', { name: /detener web/i }))
+    expect(onQuickStop).toHaveBeenCalled()
   })
 
   it('el arranque rápido solo se ofrece a los servicios', async () => {
@@ -84,5 +95,21 @@ describe('Dashboard: lo que no se ejecuta no dice «Detenido»', () => {
     // filtro superior, así que se busca dentro de la tabla).
     const tabla = document.querySelector('.project-table') as HTMLElement
     expect(within(tabla).getByText('En ejecución')).toBeTruthy()
+  })
+})
+
+describe('Dashboard: orden de la tabla', () => {
+  it('la cabecera ordena: primer clic ascendente, segundo descendente, tercero lo quita', async () => {
+    const usuario = userEvent.setup()
+    montar()
+    const nombres = () => screen.getAllByRole('row').slice(1).map(fila => within(fila).getAllByText(/./)[1].textContent)
+    const cabecera = screen.getByRole('button', { name: /^proyecto/i })
+    expect(nombres()).toEqual(['web', 'api', 'script-python', 'docs'])
+    await usuario.click(cabecera)
+    expect(nombres()).toEqual(['api', 'docs', 'script-python', 'web'])
+    await usuario.click(cabecera)
+    expect(nombres()).toEqual(['web', 'script-python', 'docs', 'api'])
+    await usuario.click(cabecera)
+    expect(nombres()).toEqual(['web', 'api', 'script-python', 'docs'])
   })
 })

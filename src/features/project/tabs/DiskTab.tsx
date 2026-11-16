@@ -25,7 +25,7 @@ export function DiskTab({
     onLoad()
   }, [disk, onLoad, busy])
 
-  const colorPalette = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b', '#f43f5e', '#ec4899']
+  const colorPalette = ['#7fb4ff', '#a99cf5', '#f2b441', '#f2607a', '#5fd0c5', '#c9c7c0']
 
   return (
     <div className="detail-grid">

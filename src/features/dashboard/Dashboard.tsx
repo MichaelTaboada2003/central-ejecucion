@@ -1,15 +1,59 @@
-import { Archive, ArchiveRestore, ChevronRight, CircleStop, HardDrive, Layers, Pin, Play, Plus, RefreshCw, Terminal, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ArrowUpRight, ChevronRight, ChevronsUpDown, CircleStop, Pin, Play, RefreshCw, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { api } from '../../api'
 import { formatBytes, getStackClass } from '../../lib/format'
 import { kindMeta } from '../../lib/kindMeta'
-import { projectKind, type StatusFilter } from '../../lib/projects'
+import { projectKind, sortProjects, type ProjectSort, type SortKey, type StatusFilter } from '../../lib/projects'
+import { shortPath } from '../../lib/stack'
+import { ProjectAvatar } from '../../components/ProjectAvatar'
 import { statusLabels } from '../../lib/labels'
 import type { Project } from '../../types'
 import { GitHubLogo } from '../../components/GitHubLogo'
-import { EmptyState, NoResultsState, StatCard } from '../../components/Primitives'
-import { StatusPill } from '../../components/Status'
+import { EmptyState, NoResultsState } from '../../components/Primitives'
+import { StatusDot, StatusPill } from '../../components/Status'
+
+const SORT_STORAGE_KEY = 'dcc.dashboard.sort'
+const SORT_KEYS: SortKey[] = ['name', 'status', 'port', 'disk']
+
+function readStoredSort(): ProjectSort | null {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) ?? 'null') as ProjectSort | null
+    return parsed && SORT_KEYS.includes(parsed.key) && (parsed.dir === 'asc' || parsed.dir === 'desc') ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/** Cabecera de columna ordenable: primer clic, segundo invierte, tercero quita. */
+function SortHeader({
+  label,
+  sortKey,
+  sort,
+  onSort,
+}: {
+  label: string
+  sortKey: SortKey
+  sort: ProjectSort | null
+  onSort: (key: SortKey) => void
+}) {
+  const active = sort?.key === sortKey
+  const Icon = !active ? ChevronsUpDown : sort.dir === 'asc' ? ArrowUp : ArrowDown
+  return (
+    <span role="columnheader" aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button
+        type="button"
+        className={`th-sort ${active ? 'active' : ''}`}
+        onClick={() => onSort(sortKey)}
+        title={`Ordenar por ${label.toLowerCase()}`}
+      >
+        {label} <Icon size={11} />
+      </button>
+    </span>
+  )
+}
 
 export function Dashboard({
-  projects,
+  projects: unsortedProjects,
   allProjectsCount = 0,
   query = '',
   onClearSearch,
@@ -45,13 +89,27 @@ export function Dashboard({
   onToggleArchive: (project: Project, e?: React.MouseEvent) => void
   busy: string | null
 }) {
+  const [sort, setSort] = useState<ProjectSort | null>(readStoredSort)
+  const projects = useMemo(() => sortProjects(unsortedProjects, sort), [unsortedProjects, sort])
+  const running = useMemo(() => unsortedProjects.filter(p => p.status === 'running' && !p.isArchived), [unsortedProjects])
+  const handleSort = (key: SortKey) => {
+    // El disco interesa de mayor a menor; el resto, de menor a mayor.
+    const first = key === 'disk' ? 'desc' : 'asc'
+    const next: ProjectSort | null =
+      sort?.key !== key ? { key, dir: first } : sort.dir === first ? { key, dir: first === 'asc' ? 'desc' : 'asc' } : null
+    setSort(next)
+    try {
+      if (next) localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(next))
+      else localStorage.removeItem(SORT_STORAGE_KEY)
+    } catch {
+      /* sin almacenamiento, el orden dura lo que la sesión */
+    }
+  }
   return (
     <>
       <div className="dashboard-title">
         <div>
-          <p className="eyebrow">CENTRO DE MANDO</p>
-          <h1>Panel Local</h1>
-          <p>Supervisa, ejecuta y optimiza tus entornos locales de desarrollo.</p>
+          <h1>Panel local</h1>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button
@@ -62,59 +120,69 @@ export function Dashboard({
           >
             <RefreshCw size={15} className={busy === 'refresh-all' ? 'spin' : ''} /> Reescanear
           </button>
-          <button className="primary" onClick={onRegister}>
-            <Plus size={16} /> Registrar proyecto
-          </button>
         </div>
       </div>
 
-      <section className="stat-grid">
-        <StatCard
-          label="En ejecución"
-          value={stats.running}
-          status="running"
-          icon={<Play size={18} />}
-          active={statusFilter === 'running'}
-          onClick={() => setStatusFilter(statusFilter === 'running' ? 'all' : 'running')}
-        />
-        <StatCard
-          label="Fijados"
-          value={stats.pinned}
-          status="neutral"
-          icon={<Pin size={18} color="var(--accent-amber)" />}
-          active={statusFilter === 'pinned'}
-          onClick={() => setStatusFilter(statusFilter === 'pinned' ? 'all' : 'pinned')}
-        />
-        <StatCard
-          label="Detenidos"
-          value={stats.stopped}
-          status="stopped"
-          icon={<CircleStop size={18} />}
-          active={statusFilter === 'stopped'}
-          onClick={() => setStatusFilter(statusFilter === 'stopped' ? 'all' : 'stopped')}
-        />
-        <StatCard
-          label="Archivados"
-          value={stats.archived}
-          status="neutral"
-          icon={<Archive size={18} color="var(--accent-indigo)" />}
-          active={statusFilter === 'archived'}
-          onClick={() => setStatusFilter(statusFilter === 'archived' ? 'all' : 'archived')}
-        />
-        <StatCard
-          label="Total activos"
-          value={stats.total}
-          status="neutral"
-          icon={<Layers size={18} />}
-          active={statusFilter === 'all'}
-          onClick={() => setStatusFilter('all')}
-        />
-      </section>
+      {/* Lo que está en marcha es la razón de abrir el panel: va arriba, con la
+          dirección a un clic y el botón de parar al lado. Las cifras que había
+          aquí ya están en los filtros de la tabla. */}
+      {running.length > 0 ? (
+        <section aria-label="En marcha ahora">
+          <p className="live-heading">
+            <StatusDot status="running" />
+            {running.length === 1 ? '1 proyecto en marcha' : `${running.length} proyectos en marcha`}
+          </p>
+          <div className="live-deck">
+            {running.map(project => {
+              const url = project.localUrl ?? (project.port ? `http://localhost:${project.port}` : null)
+              return (
+                <article
+                  className="live-tile"
+                  key={project.id}
+                  onClick={() => onSelect(project.id)}
+                  title={`Abrir el detalle de ${project.name}`}
+                >
+                  <span className="live-name">{project.name}</span>
+                  {url ? (
+                    <button
+                      type="button"
+                      className="live-address"
+                      title={`Abrir ${url} en el navegador`}
+                      onClick={e => {
+                        e.stopPropagation()
+                        void api.openExternalUrl(url)
+                      }}
+                    >
+                      {url.replace(/^https?:\/\//, '')} <ArrowUpRight size={12} />
+                    </button>
+                  ) : (
+                    <span className="live-address plain">{project.devCommand ?? 'sin puerto'}</span>
+                  )}
+                  <button
+                    type="button"
+                    className="live-stop"
+                    title={`Detener ${project.name}`}
+                    aria-label={`Detener ${project.name}`}
+                    disabled={busy === `stop:quick:${project.id}`}
+                    onClick={e => onQuickStop(project, e)}
+                  >
+                    <CircleStop size={15} />
+                  </button>
+                </article>
+              )
+            })}
+          </div>
+        </section>
+      ) : allProjectsCount > 0 && statusFilter === 'all' && !query ? (
+        <p className="live-idle">
+          Nada en marcha. Arranca un proyecto con el botón de su fila o desde la paleta (<kbd>⌘K</kbd>).
+        </p>
+      ) : null}
 
       <section className="dashboard-section">
         <div className="section-title">
           <div>
-            <h2>Proyectos en tu Mac</h2>
+            <h2>Proyectos</h2>
             <p>
               {projects.length
                 ? `${projects.length} proyecto(s) listados`
@@ -151,11 +219,11 @@ export function Dashboard({
         {projects.length ? (
           <div className="project-table" role="table">
             <div className="table-head" role="row">
-              <span>Proyecto</span>
-              <span>Stack / Frameworks</span>
-              <span>Estado</span>
-              <span>Puerto</span>
-              <span>Disco</span>
+              <SortHeader label="Proyecto" sortKey="name" sort={sort} onSort={handleSort} />
+              <span role="columnheader">Stack</span>
+              <SortHeader label="Estado" sortKey="status" sort={sort} onSort={handleSort} />
+              <SortHeader label="Puerto" sortKey="port" sort={sort} onSort={handleSort} />
+              <SortHeader label="Disco" sortKey="disk" sort={sort} onSort={handleSort} />
               <span />
             </div>
             {projects.map(project => {
@@ -163,7 +231,7 @@ export function Dashboard({
               const onGithub = isGitHubConnected(project)
               return (
                 <div
-                  className="table-row"
+                  className={`table-row${isRunning ? ' running' : ''}`}
                   key={project.id}
                   role="row"
                   tabIndex={0}
@@ -179,9 +247,7 @@ export function Dashboard({
                   style={{ cursor: 'pointer', opacity: project.isArchived ? 0.75 : 1 }}
                 >
                   <span className="project-cell">
-                    <span className="mini-icon">
-                      <Terminal size={17} />
-                    </span>
+                    <ProjectAvatar project={project} />
                     <span className="project-info">
                       <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <strong>{project.name}</strong>
@@ -195,17 +261,14 @@ export function Dashboard({
                             <Archive size={10} /> Archivado
                           </span>
                         )}
-                        {onGithub ? (
+                        {/* «Local» es lo normal en un panel local: solo se marca la excepción. */}
+                        {onGithub && (
                           <span className="github-tag-badge" title="Proyecto vinculado a GitHub">
                             <GitHubLogo size={11} color="var(--accent-cyan)" /> GitHub
                           </span>
-                        ) : (
-                          <span className="local-tag-badge" title="Proyecto únicamente en disco local">
-                            <HardDrive size={10} /> Local
-                          </span>
                         )}
                       </span>
-                      <small title={project.path}>{project.path}</small>
+                      <small title={project.path}>{shortPath(project.path)}</small>
                     </span>
                   </span>
 
@@ -253,7 +316,27 @@ export function Dashboard({
                     ) : null}
                   </span>
 
-                  <span className="cell-mono">{project.port ? `:${project.port}` : '—'}</span>
+                  <span className="cell-mono">
+                    {project.port && isRunning ? (
+                      // Con el servidor arriba, el puerto es un enlace: abrirlo
+                      // era entrar al proyecto y buscar el botón.
+                      <button
+                        type="button"
+                        className="port-link"
+                        title={`Abrir ${project.localUrl ?? `http://localhost:${project.port}`} en el navegador`}
+                        onClick={e => {
+                          e.stopPropagation()
+                          void api.openExternalUrl(project.localUrl ?? `http://localhost:${project.port}`)
+                        }}
+                      >
+                        :{project.port} <ArrowUpRight size={11} />
+                      </button>
+                    ) : project.port ? (
+                      `:${project.port}`
+                    ) : (
+                      <span className="cell-empty">—</span>
+                    )}
+                  </span>
 
                   <span className="cell-mono">{formatBytes(project.diskSizeBytes)}</span>
 

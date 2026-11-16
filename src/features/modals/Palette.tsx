@@ -261,7 +261,7 @@ export function Palette({
         <div className="palette-results-list" ref={listRef} tabIndex={-1}>
           {filteredActions.length > 0 && (
             <div className="palette-group">
-              <div className="palette-group-heading">ACCIONES</div>
+              <div className="palette-group-heading">Acciones</div>
               {filteredActions.map((action, idx) => {
                 const itemIndex = idx
                 const isSelected = itemIndex === selectedIndex
@@ -284,7 +284,7 @@ export function Palette({
 
           {projectItems.length > 0 && (
             <div className="palette-group">
-              <div className="palette-group-heading">PROYECTOS ({projectItems.length})</div>
+              <div className="palette-group-heading">Proyectos ({projectItems.length})</div>
               {projectItems.map((item, idx) => {
                 const itemIndex = filteredActions.length + idx
                 const isSelected = itemIndex === selectedIndex

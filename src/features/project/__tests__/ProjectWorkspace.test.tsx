@@ -37,11 +37,11 @@ function montar(over: Partial<ProjectDetail> = {}) {
 beforeEach(() => vi.clearAllMocks())
 
 describe('ProjectWorkspace: la acción principal depende de la naturaleza', () => {
-  it('un servicio ofrece «Run» y arranca el servidor de desarrollo', async () => {
+  it('un servicio ofrece «Iniciar» y arranca el servidor de desarrollo', async () => {
     const usuario = userEvent.setup()
     montar()
     expect(screen.getByText('Servicio')).toBeTruthy()
-    await usuario.click(screen.getByRole('button', { name: /^run$/i }))
+    await usuario.click(screen.getByRole('button', { name: /^iniciar$/i }))
     expect(onRun).toHaveBeenCalledWith('dev', undefined)
   })
 
@@ -61,7 +61,7 @@ describe('ProjectWorkspace: la acción principal depende de la naturaleza', () =
     expect(document.querySelector('.kind-badge')?.textContent).toContain('Script')
     expect(document.querySelector('.estado-no-ejecutable')?.textContent).toBe('Script')
     expect(screen.queryByRole('button', { name: /ejecutar/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^run$/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^iniciar$/i })).toBeNull()
   })
 
   it('un script no muestra las pestañas de ejecución', () => {
@@ -96,7 +96,7 @@ describe('ProjectWorkspace: la acción principal depende de la naturaleza', () =
       project: proyecto({ kind: 'inert', port: null, localUrl: null, devCommand: null }),
       scan: { kind: 'inert', devCommand: null, port: null, scripts: [] } as unknown as ProjectDetail['scan'],
     })
-    expect(screen.queryByRole('button', { name: /^run$/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^iniciar$/i })).toBeNull()
   })
 })
 
@@ -165,7 +165,7 @@ describe('ProjectWorkspace: instalar dependencias no se confunde con estar en ma
 
   it('no se arranca el servidor con el entorno a medio instalar', () => {
     montar({ project: proyecto({ status: 'stopped' }), ...instalando })
-    expect(screen.getByRole('button', { name: /^run$/i })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: /^iniciar$/i })).toHaveProperty('disabled', true)
   })
 })
 

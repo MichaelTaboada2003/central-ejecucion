@@ -2,9 +2,7 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
-  CloudOff,
   Command,
-  HardDrive,
   KeyRound,
   LayoutDashboard,
   Pin,
@@ -64,11 +62,14 @@ const ProjectRow = memo(function ProjectRow({ project, selected, onGithub, onOpe
           <Pin size={12} fill={project.isPinned ? 'currentColor' : 'none'} />
         </button>
       )}
-      {onGithub ? (
+      {/* Que un proyecto sea «solo local» es lo normal: marcarlo en cada fila
+          era ruido. Se señala la excepción (GitHub) y, si está en marcha, el
+          puerto, que es el dato que se viene a buscar aquí. */}
+      {project.status === 'running' && project.port ? (
+        <span className="project-nav-port">:{project.port}</span>
+      ) : onGithub ? (
         <GitHubLogo size={13} color="var(--accent-cyan)" className="github-indicator-icon" />
-      ) : (
-        <HardDrive size={12} color="var(--text-tertiary)" className="local-indicator-icon" />
-      )}
+      ) : null}
       {project.status === 'error' && <AlertTriangle size={13} color="var(--accent-rose)" />}
     </div>
   )
@@ -134,7 +135,6 @@ export const Sidebar = memo(function Sidebar({
           <strong>Dev Command</strong>
           <span>Center</span>
         </div>
-        <span className="brand-version">v0.1.0</span>
       </div>
 
       <button className="add-project" onClick={onRegister}>
@@ -143,7 +143,7 @@ export const Sidebar = memo(function Sidebar({
 
       <nav className="sidebar-nav">
         <button className={navClass('local')} onClick={() => onNavigate('local')}>
-          <LayoutDashboard size={16} /> Panel Local
+          <LayoutDashboard size={16} /> Panel local
           {totalProjects ? <span className="nav-count">{totalProjects}</span> : null}
         </button>
         <button className={navClass('github')} onClick={() => onNavigate('github')}>
@@ -178,7 +178,7 @@ export const Sidebar = memo(function Sidebar({
           <div className="project-section">
             <div className="nav-heading">
               <span className="nav-heading-label amber">
-                <Pin size={11} fill="currentColor" /> FIJADOS
+                <Pin size={11} fill="currentColor" /> Fijados
               </span>
               <span className="nav-heading-count amber">{pinnedProjects.length}</span>
             </div>
@@ -188,7 +188,7 @@ export const Sidebar = memo(function Sidebar({
 
         <div className="project-section">
           <div className="nav-heading">
-            <span>{pinnedProjects.length > 0 ? 'OTROS PROYECTOS' : 'PROYECTOS'}</span>
+            <span>{pinnedProjects.length > 0 ? 'Otros proyectos' : 'Proyectos'}</span>
             {activeProjects.length > 0 && <span className="nav-heading-count">{activeProjects.length}</span>}
           </div>
           <div className="project-list">{rows(activeProjects)}</div>
@@ -204,7 +204,7 @@ export const Sidebar = memo(function Sidebar({
               title="Mostrar/ocultar proyectos archivados"
             >
               <span className="nav-heading-label indigo">
-                <Archive size={11} /> ARCHIVADOS {showArchived ? '▾' : '▸'}
+                <Archive size={11} /> Archivados {showArchived ? '▾' : '▸'}
               </span>
               <span className="nav-heading-count indigo">{archivedProjects.length}</span>
             </button>
@@ -216,14 +216,8 @@ export const Sidebar = memo(function Sidebar({
       <div className="sidebar-footer">
         <button className="nav-item" onClick={onSettings}>
           <Settings2 size={16} /> Ajustes
+          <span className="nav-version">v0.1.0</span>
         </button>
-        <div className="local-first-card">
-          <CloudOff size={16} />
-          <div>
-            <strong>On-Demand Workspaces</strong>
-            <small>SQLite local · GitHub Cloud</small>
-          </div>
-        </div>
       </div>
     </aside>
   )

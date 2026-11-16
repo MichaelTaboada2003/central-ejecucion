@@ -109,3 +109,36 @@ export function countProjects(projects: Project[]): ProjectStats {
   }
   return stats
 }
+
+export type SortKey = 'name' | 'status' | 'port' | 'disk'
+export interface ProjectSort {
+  key: SortKey
+  dir: 'asc' | 'desc'
+}
+
+const STATUS_RANK: Record<ProjectStatus, number> = { running: 0, starting: 1, error: 2, stopped: 3 }
+
+/**
+ * Orden de la tabla del panel. Sin criterio se respeta el orden recibido. Los
+ * proyectos sin puerto van siempre al final: «sin dato» no es ni el menor ni el
+ * mayor, y al invertir el orden no debe saltar arriba.
+ */
+export function sortProjects(projects: Project[], sort: ProjectSort | null): Project[] {
+  if (!sort) return projects
+  const sign = sort.dir === 'asc' ? 1 : -1
+  const byName = (a: Project, b: Project) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base', numeric: true })
+  return [...projects].sort((a, b) => {
+    let diff = 0
+    if (sort.key === 'name') diff = byName(a, b)
+    else if (sort.key === 'status') diff = STATUS_RANK[a.status] - STATUS_RANK[b.status]
+    else if (sort.key === 'disk') diff = a.diskSizeBytes - b.diskSizeBytes
+    else {
+      if (a.port == null || b.port == null) {
+        if (a.port == null && b.port == null) return byName(a, b)
+        return a.port == null ? 1 : -1
+      }
+      diff = a.port - b.port
+    }
+    return diff ? diff * sign : byName(a, b)
+  })
+}

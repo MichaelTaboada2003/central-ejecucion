@@ -1,7 +1,10 @@
-import { AlertTriangle, AppWindow, Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, ChevronRight, CircleStop, FileCode2, FolderOpen, GitFork, HardDrive, KeyRound, LayoutDashboard, LoaderCircle, PackageOpen, Pin, Play, RefreshCw, RotateCcw, Sparkles, SquareTerminal, Terminal, Trash2 } from 'lucide-react'
+import { AlertTriangle, AppWindow, Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, ChevronRight, CircleStop, Copy, FileCode2, FolderOpen, GitFork, HardDrive, KeyRound, LayoutDashboard, LoaderCircle, PackageOpen, Pin, Play, RefreshCw, RotateCcw, Sparkles, SquareTerminal, Terminal, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api'
-import { formatDate } from '../../lib/format'
+import { formatDate, formatRelative } from '../../lib/format'
+import { copyText } from '../../lib/clipboard'
+import { shortPath } from '../../lib/stack'
+import { ProjectAvatar } from '../../components/ProjectAvatar'
 import { kindMeta } from '../../lib/kindMeta'
 import { projectKind } from '../../lib/projects'
 import type { Tab } from '../../hooks/useProjectDetail'
@@ -137,7 +140,7 @@ export function ProjectWorkspace({
         ? { action: 'notebook', label: 'Abrir Jupyter Lab', title: 'jupyter lab' }
         : null
     }
-    return scan.devCommand ? { action: 'dev', label: 'Run', title: scan.devCommand } : null
+    return scan.devCommand ? { action: 'dev', label: 'Iniciar', title: scan.devCommand } : null
   }, [kind, scan.scripts, scan.devCommand])
   const servesOverHttp = kind === 'service' || kind === 'notebook'
   // «Procesos y logs» y «Scripts» solo tienen contenido si algo se ejecuta desde
@@ -166,7 +169,7 @@ export function ProjectWorkspace({
       <div className="project-header">
         <div className="breadcrumb">
           <button className="breadcrumb-back" onClick={onBack}>
-            <ArrowLeft size={14} /> Dashboard
+            <ArrowLeft size={14} /> Panel local
           </button>
           <ChevronRight size={14} />
           <strong>{project.name}</strong>
@@ -186,17 +189,16 @@ export function ProjectWorkspace({
               onClick={onOpenUrl}
               disabled={!isRunning || !!busy}
               title={isRunning ? `Abrir ${project.localUrl}` : 'El proyecto debe estar en ejecución para abrir la URL'}
-              style={{ opacity: isRunning ? 1 : 0.45, cursor: isRunning ? 'pointer' : 'not-allowed' }}
+              aria-label={`Abrir ${project.localUrl}`}
             >
-              <ArrowUpRight size={15} /> Abrir {project.localUrl}
+              <ArrowUpRight size={15} /> Abrir {project.localUrl.replace(/^https?:\/\//, '')}
             </button>
           )}
           <button
-            className="secondary"
+            className="secondary destructive"
             onClick={() => onDeleteProject(project)}
             disabled={!!busy}
             title="Eliminar o desregistrar proyecto"
-            style={{ color: 'var(--accent-rose, #ef4444)', borderColor: 'rgba(239, 68, 68, 0.3)' }}
           >
             <Trash2 size={15} /> Borrar
           </button>
@@ -205,11 +207,9 @@ export function ProjectWorkspace({
 
       <div className="project-title">
         <div>
-          <div className="stack-icon">
-            <Terminal size={24} />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <ProjectAvatar project={project} size="lg" />
+          <div className="project-title-text">
+            <div className="project-title-line">
               <h1>{project.name}</h1>
               <button
                 type="button"
@@ -233,14 +233,12 @@ export function ProjectWorkspace({
                 <span>{project.isArchived ? 'Archivado' : 'Archivar'}</span>
               </button>
             </div>
-            <p style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <p className="project-meta">
               <span>{project.projectType}</span>
-              <span>·</span>
               <span className={`kind-badge ${kind}`} title={kindMeta[kind].hint}>
                 <KindIcon size={11} />
                 {kindMeta[kind].label}
               </span>
-              <span>·</span>
               {gitHubRepo ? (
                 // Dentro del webview de Tauri un enlace con `target="_blank"` no
                 // llega al navegador del sistema: hay que delegar en el backend.
@@ -265,8 +263,20 @@ export function ProjectWorkspace({
                   <span>Solo Local</span>
                 </span>
               )}
-              <span>·</span>
-              <code>{project.path}</code>
+              {/* La ruta es lo que más se copia de esta cabecera: que sea un
+                  botón, no un texto que hay que seleccionar con el ratón. */}
+              <button
+                type="button"
+                className="path-chip"
+                title={`${project.path} · clic para copiar`}
+                onClick={() => {
+                  void copyText(project.path)
+                  onNotify('Ruta copiada al portapapeles', 'success')
+                }}
+              >
+                <span>{shortPath(project.path)}</span>
+                <Copy size={11} />
+              </button>
             </p>
           </div>
         </div>
@@ -304,6 +314,7 @@ export function ProjectWorkspace({
         </div>
       </div>
 
+      <div className="project-bar">
       <div className="status-strip">
         {/* Un estado que no puede cambiar no es un estado. */}
         {kind === 'script' || kind === 'inert' ? (
@@ -337,7 +348,17 @@ export function ProjectWorkspace({
           </>
         )}
         <span className="divider" />
-        <span>Última actividad: {formatDate(project.lastUsedAt || project.createdAt)}</span>
+        <span className="status-activity" title={formatDate(project.lastUsedAt || project.createdAt)}>
+          Última actividad: {formatRelative(project.lastUsedAt || project.createdAt)}
+        </span>
+      </div>
+      <div className="tool-row">
+        {toolButtons.map(([id, label, Icon]) => (
+          <button key={id} onClick={() => onLaunchTool(id)} title={`Abrir en ${label}`}>
+            <Icon size={14} /> <span>{label}</span>
+          </button>
+        ))}
+      </div>
       </div>
 
       {install.running && tab !== 'dependencies' && (
@@ -345,50 +366,20 @@ export function ProjectWorkspace({
       )}
 
       {isMissingDeps && !isRunning && !install.running && (
-        <div
-          className="card"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '16px',
-            padding: '14px 20px',
-            marginTop: '16px',
-            marginBottom: '20px',
-            border: '1px solid rgba(239, 68, 68, 0.25)',
-            background: 'rgba(239, 68, 68, 0.04)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <AlertTriangle size={20} color="var(--accent-rose, #ef4444)" />
-            <div>
-              <strong style={{ color: 'var(--text-primary)', display: 'block', fontSize: '0.925rem' }}>
-                Dependencias pendientes de instalación
-              </strong>
-              <span style={{ fontSize: '0.825rem', color: 'var(--text-secondary)' }}>
-                Este proyecto tiene {scan.declaredDependencies} dependencias declaradas. Instálalas primero para desbloquear el servidor de desarrollo.
-              </span>
-            </div>
+        <div className="callout alert" role="status">
+          <AlertTriangle size={18} />
+          <div>
+            <strong>Dependencias pendientes de instalación</strong>
+            <span>
+              Este proyecto tiene {scan.declaredDependencies} dependencias declaradas. Instálalas primero para desbloquear el servidor de desarrollo.
+            </span>
           </div>
-          <button
-            className="primary"
-            disabled={!!busy}
-            onClick={() => setTab('dependencies')}
-            style={{ whiteSpace: 'nowrap' }}
-          >
+          <button className="primary" disabled={!!busy} onClick={() => setTab('dependencies')}>
             <PackageOpen size={15} />
             Ver
           </button>
         </div>
       )}
-
-      <div className="tool-row">
-        {toolButtons.map(([id, label, Icon]) => (
-          <button key={id} onClick={() => onLaunchTool(id)}>
-            <Icon size={14} /> {label}
-          </button>
-        ))}
-      </div>
 
       <div className="tabs" role="tablist">
         {tabsVisibles.map(({ id, label, icon: Icon }) => (
