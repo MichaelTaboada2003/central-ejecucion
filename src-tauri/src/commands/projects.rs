@@ -67,13 +67,7 @@ fn try_recover_renamed_project_root(project: &Project, state: &tauri::State<'_, 
 
 #[tauri::command(async)]
 pub fn list_projects(state: tauri::State<'_, AppState>) -> Result<Vec<Project>, String> {
-    let mut projects = state.with_storage(|db| db.list_projects())?;
-    // El mutex ya está liberado: comprobar en disco si cada carpeta sigue
-    // montada puede tardar segundos en un volumen dormido y no debe bloquear
-    // los demás comandos.
-    storage::mark_unavailable_projects(&mut projects);
-    update_projects_status_batch(&mut projects, &state.processes);
-    Ok(projects)
+    crate::monitor::live_projects(&state)
 }
 
 #[tauri::command(async)]

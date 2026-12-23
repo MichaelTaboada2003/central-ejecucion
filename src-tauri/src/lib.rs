@@ -7,11 +7,13 @@ pub mod ide;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod commands;
+pub mod monitor;
 pub mod native;
 pub mod probe;
 pub mod process;
 pub mod scanner;
 pub mod storage;
+pub mod tray;
 
 use crate::domain::Project;
 use crate::process::ProcessManager;
@@ -28,6 +30,8 @@ use tauri::Manager;
 pub(crate) const GITHUB_TOKEN_KEY: &str = "github_token";
 /// Carpeta por omision donde se clonan los repositorios.
 pub(crate) const DEFAULT_CLONE_DIR_KEY: &str = "default_clone_dir";
+/// Servidores que estaban en marcha al cerrar la app (JSON con sus ids).
+pub(crate) const LAST_SESSION_KEY: &str = "last_session";
 
 pub struct AppState {
     pub(crate) storage: Arc<Mutex<Storage>>,
@@ -95,7 +99,26 @@ pub fn run() {
             let database_path = data_dir.join("dev-command-center.sqlite3");
             let storage = Storage::open(&database_path).map_err(|error| -> Box<dyn std::error::Error> { Box::new(std::io::Error::other(error)) })?;
             app.manage(AppState { storage: Arc::new(Mutex::new(storage)), processes: ProcessManager::default() });
+            tray::install(app.handle())?;
+            monitor::spawn(app.handle().clone());
             Ok(())
+        })
+        // La ventana nace oculta y se enseña ya pintada: así no hay destello en
+        // blanco mientras arranca el webview.
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = webview.window().show();
+            }
+        })
+        // Cerrar la ventana no apaga los servidores: la app sigue en la barra de
+        // menús, como cualquier app de Mac. Salir (⌘Q) sí lo detiene todo.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if cfg!(target_os = "macos") {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             // projects
@@ -132,6 +155,8 @@ pub fn run() {
             commands::run::open_project_url,
             commands::run::launch_project_tool,
             commands::run::open_external_url,
+            commands::run::get_last_session,
+            commands::run::clear_last_session,
             // disk
             commands::disk::get_disk_report,
             commands::disk::preview_cleanup,
@@ -161,8 +186,28 @@ pub fn run() {
             commands::clipboard::copy_to_clipboard,
             commands::clipboard::read_from_clipboard,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Dev Command Center");
+        .build(tauri::generate_context!())
+        .expect("error while running Dev Command Center")
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => tray::show_window(app),
+            tauri::RunEvent::Exit => shut_down(app),
+            _ => {}
+        });
+}
+
+/// Anota qué servidores había en marcha, para poder retomarlos, y los detiene.
+fn shut_down(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let servers: Vec<String> = state
+        .processes
+        .running()
+        .into_iter()
+        .filter(|(_, action)| action == "dev")
+        .map(|(info, _)| info.project_id)
+        .collect();
+    let _ = state.with_storage(|db| db.set_setting(LAST_SESSION_KEY, &serde_json::to_string(&servers).unwrap_or_default()));
+    state.processes.stop_all(&state.storage);
 }
 
 #[cfg(test)]

@@ -105,3 +105,15 @@ pub fn list_listening_ports(state: tauri::State<'_, AppState>) -> Result<Vec<cra
     let projects = state.with_storage(|db| db.list_projects())?;
     Ok(crate::probe::port_radar(&projects, &state.processes))
 }
+
+/// Servidores que estaban en marcha la última vez que se cerró la app.
+#[tauri::command(async)]
+pub fn get_last_session(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
+    let saved = state.with_storage(|db| db.get_setting(crate::LAST_SESSION_KEY))?;
+    Ok(saved.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
+}
+
+#[tauri::command(async)]
+pub fn clear_last_session(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.with_storage(|db| db.set_setting(crate::LAST_SESSION_KEY, "[]"))
+}
