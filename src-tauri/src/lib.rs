@@ -7,6 +7,7 @@ pub mod ide;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod commands;
+pub mod native;
 pub mod probe;
 pub mod process;
 pub mod scanner;
@@ -19,8 +20,6 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
-
-
 
 /// Clave del token de GitHub en la tabla `settings`. Una sola constante: cuando
 /// estas lineas estaban copiadas en cinco comandos, uno leia `github_pat` —una
@@ -63,35 +62,12 @@ impl AppState {
     }
 }
 
-
-
-
-
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteProjectRequest {
     pub project_id: String,
     pub delete_files: bool,
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 pub(crate) fn absolute_input_path(raw: &str) -> Result<PathBuf, String> {
     let input = Path::new(raw);
@@ -111,20 +87,6 @@ pub(crate) fn trusted_project_root(project: &Project) -> Result<PathBuf, String>
     if !canonical.is_dir() { return Err("Operación bloqueada: la ruta registrada no es una carpeta.".into()); }
     Ok(canonical)
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 pub fn run() {
     tauri::Builder::default()

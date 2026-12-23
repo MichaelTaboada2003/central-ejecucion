@@ -10,6 +10,7 @@ use crate::domain::{
     LogEntry, ProcessInfo, Project, ProjectDetail, ProjectScan, ProjectStatus,
 };
 use crate::ide;
+use crate::probe::{detect_all_listening_ports, is_project_running, paths_overlap, process_cwds};
 use crate::process::enhanced_path;
 use crate::scanner::{self, canonical_project_path, command_for_action, scan_project};
 use crate::storage::Storage;
@@ -442,10 +443,10 @@ impl DevCommandCenterMcp {
                     if let Some(listeners) = listening_ports.get(&port) {
                         let canonical = Path::new(&project.canonical_path);
                         for &(pid, _) in listeners {
-                            let cwd = cwd_cache.entry(pid).or_insert_with(|| get_process_cwd(pid));
+                            let cwd = cwd_cache.entry(pid).or_insert_with(|| process_cwds(&[pid]).remove(&pid));
                             if let Some(cwd_str) = cwd {
                                 let cwd_path = Path::new(cwd_str);
-                                if cwd_path == canonical || cwd_path.starts_with(canonical) || canonical.starts_with(cwd_path) {
+                                if paths_overlap(cwd_path, canonical) {
                                     project.status = ProjectStatus::Running;
                                     break;
                                 }
@@ -1080,65 +1081,6 @@ fn command_available(program: &str, cwd: &Path) -> bool {
     }
     let paths = enhanced_path();
     std::env::split_paths(&paths).any(|directory| directory.join(program).is_file())
-}
-
-fn detect_all_listening_ports() -> HashMap<u16, Vec<(u32, String)>> {
-    let mut map: HashMap<u16, Vec<(u32, String)>> = HashMap::new();
-    let Ok(output) = Command::new(crate::probe::lsof_path()).args(["-iTCP", "-sTCP:LISTEN", "-n", "-P", "-F", "pcn"]).output() else {
-        return map;
-    };
-    let Ok(stdout) = String::from_utf8(output.stdout) else {
-        return map;
-    };
-    
-    let mut current_pid: Option<u32> = None;
-    let mut current_cmd = String::new();
-
-    for line in stdout.lines() {
-        if let Some(pid_str) = line.strip_prefix('p') {
-            current_pid = pid_str.trim().parse::<u32>().ok();
-        } else if let Some(cmd) = line.strip_prefix('c') {
-            current_cmd = cmd.trim().to_string();
-        } else if let Some(name) = line.strip_prefix('n') {
-            if let Some(port_str) = name.rsplit(':').next() {
-                if let Ok(port) = port_str.trim().parse::<u16>() {
-                    if let Some(pid) = current_pid {
-                        map.entry(port).or_default().push((pid, current_cmd.clone()));
-                    }
-                }
-            }
-        }
-    }
-    map
-}
-
-fn is_project_running(project: &Project) -> Option<u32> {
-    let port = project.port?;
-    let output = Command::new(crate::probe::lsof_path()).args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"]).output().ok()?;
-    let stdout = String::from_utf8(output.stdout).ok()?;
-    let canonical = Path::new(&project.canonical_path);
-    for line in stdout.lines() {
-        if let Ok(pid) = line.trim().parse::<u32>() {
-            if let Some(cwd) = get_process_cwd(pid) {
-                let cwd_path = Path::new(&cwd);
-                if cwd_path == canonical || cwd_path.starts_with(canonical) || canonical.starts_with(cwd_path) {
-                    return Some(pid);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn get_process_cwd(pid: u32) -> Option<String> {
-    let output = Command::new(crate::probe::lsof_path()).args(["-p", &pid.to_string(), "-a", "-d", "cwd", "-Fn"]).output().ok()?;
-    let stdout = String::from_utf8(output.stdout).ok()?;
-    for line in stdout.lines() {
-        if let Some(path) = line.strip_prefix('n') {
-            return Some(path.to_string());
-        }
-    }
-    None
 }
 
 fn collect_logs<R: Read + Send + 'static>(project_id: String, stream: &'static str, reader: R, logs: Arc<Mutex<Vec<LogEntry>>>) {

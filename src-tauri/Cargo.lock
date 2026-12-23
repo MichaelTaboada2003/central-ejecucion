@@ -868,6 +868,7 @@ dependencies = [
  "arboard",
  "chrono",
  "dirs",
+ "libc",
  "rfd",
  "rmcp",
  "rusqlite",

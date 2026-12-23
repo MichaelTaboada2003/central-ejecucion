@@ -3,6 +3,7 @@
 //! El estado guardado en SQLite sobrevive a un cierre abrupto, así que la única
 //! fuente fiable es quién escucha el puerto y desde qué directorio.
 use crate::domain::{Project, ProjectStatus};
+use crate::native;
 use crate::process::ProcessManager;
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,6 +27,12 @@ pub type PortMap = HashMap<u16, Vec<(u32, String)>>;
 
 pub fn detect_all_listening_ports() -> PortMap {
     let mut map: PortMap = HashMap::new();
+    if let Some(listeners) = native::listeners() {
+        for listener in listeners {
+            map.entry(listener.port).or_default().push((listener.pid, listener.command));
+        }
+        return map;
+    }
     let Ok(output) = Command::new(lsof_path()).args(["-iTCP", "-sTCP:LISTEN", "-n", "-P", "-F", "pcn"]).output() else {
         return map;
     };
@@ -95,6 +102,11 @@ pub(crate) fn invalidate_probe_cache() {
 pub(crate) fn process_cwds(pids: &[u32]) -> HashMap<u32, String> {
     let mut resolved = HashMap::new();
     if pids.is_empty() {
+        return resolved;
+    }
+    if cfg!(target_os = "macos") {
+        // Una llamada al núcleo por PID: más barata que consultar la caché.
+        resolved.extend(pids.iter().filter_map(|&pid| Some((pid, native::cwd(pid)?))));
         return resolved;
     }
 
@@ -169,6 +181,9 @@ pub(crate) fn paths_overlap(cwd: &Path, project: &Path) -> bool {
 
 /// Hora de arranque de un proceso cualquiera, deducida de lo que lleva vivo.
 pub(crate) fn process_started_at(pid: u32) -> Option<String> {
+    if let Some(seconds) = native::started_at(pid) {
+        return chrono::DateTime::from_timestamp(seconds, 0).map(|moment| moment.to_rfc3339());
+    }
     let output = Command::new("/bin/ps").args(["-o", "etime=", "-p", &pid.to_string()]).output().ok()?;
     let seconds = parse_etime(String::from_utf8(output.stdout).ok()?.trim())?;
     Some((chrono::Utc::now() - chrono::Duration::seconds(seconds)).to_rfc3339())
