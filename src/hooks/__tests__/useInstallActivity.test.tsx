@@ -31,7 +31,7 @@ function instalando(overrides: Partial<ProjectDetail> = {}): ProjectDetail {
 }
 
 function linea(line: string, seq = 0): TerminalEntry {
-  return { projectId: 'proj-1', stream: 'stdout', line, timestamp: '2026-01-01T10:00:05.000Z', seq }
+  return { projectId: 'proj-1', stream: 'stdout', line, timestamp: '2026-01-01T10:00:05.000Z', seq, problem: false }
 }
 
 beforeEach(() => vi.clearAllMocks())

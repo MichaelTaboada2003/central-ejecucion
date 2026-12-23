@@ -97,6 +97,13 @@ impl ProcessManager {
         let mut command = Command::new(&spec.program);
         command
             .args(&spec.args)
+            // Python guarda su salida en un búfer cuando no escribe en una
+            // terminal: el servidor arrancaba y la consola seguía vacía.
+            .env("PYTHONUNBUFFERED", "1")
+            // La consola interpreta los colores; el progreso de la instalación,
+            // en cambio, se lee del texto plano.
+            .envs((action != "install").then_some(("FORCE_COLOR", "1")))
+            // Lo que defina el usuario va después y tiene prioridad.
             .envs(&spec.env)
             .env("PATH", enhanced_path())
             .current_dir(&project.canonical_path)

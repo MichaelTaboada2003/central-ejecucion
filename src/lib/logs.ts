@@ -4,16 +4,21 @@
  * React no recree la lista al desplazarse el búfer.
  */
 import type { LogEntry } from '../types'
+import { looksLikeProblem } from './ansi'
 
-export type TerminalEntry = LogEntry & { seq: number }
+export type TerminalEntry = LogEntry & {
+  seq: number
+  /** La línea parece un error. Se decide una vez, al llegar. */
+  problem: boolean
+}
 
 /** Líneas de terminal conservadas en memoria. */
-export const LOG_BUFFER_LIMIT = 500
+export const LOG_BUFFER_LIMIT = 5000
 
 let logSequence = 0
 
 export function toTerminalEntries(entries: LogEntry[]): TerminalEntry[] {
-  return entries.map(entry => ({ ...entry, seq: logSequence++ }))
+  return entries.map(entry => ({ ...entry, seq: logSequence++, problem: looksLikeProblem(entry.line) }))
 }
 
 export function appendTerminalEntries(current: TerminalEntry[], incoming: TerminalEntry[]): TerminalEntry[] {

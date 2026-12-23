@@ -357,6 +357,25 @@ export interface AdoptEnvVarsRequest {
   scope?: string | null
 }
 
+/** Consumo de un proyecto en marcha: el proceso y todos sus descendientes. */
+export interface ProjectMetrics {
+  projectId: string
+  /** Porcentaje de un núcleo: 200 son dos núcleos completos. */
+  cpu: number
+  memoryBytes: number
+  processes: number
+  /** Segundos Unix. */
+  startedAt: number | null
+}
+
+/** Un proceso administrado terminó con error sin que nadie lo detuviera. */
+export interface CrashReport {
+  projectId: string
+  projectName: string
+  action: string
+  exitCode: number | null
+}
+
 export interface GitHubCache {
   status: GitHubAccountStatus
   repos: GitHubRepo[]

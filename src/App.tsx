@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
 
 import { type StatusFilter } from './lib/projects'
+import { useTauriEvent } from './lib/tauriEvent'
 import { useEnvVault } from './hooks/useEnvVault'
 import { useGitHub } from './hooks/useGitHub'
 import { reportError, useNotices } from './hooks/useNotices'
@@ -66,10 +67,36 @@ export default function App() {
   } = useProjects({ notify, onSelect: selectFirst, query: filter, statusFilter })
 
   const {
-    detail, tab, setTab, disk, setDisk, cleanup, setCleanup, loadDetail, selectedIdRef,
+    detail, tab, setTab, disk, setDisk, cleanup, setCleanup, loadDetail, selectedIdRef, openNextOn,
   } = useProjectDetail({ selectedId, clearSelection, loadProjects, notify })
 
-  useProjectSync({ loadProjects, loadDetail, selectedIdRef })
+  const showOutput = (projectId: string) => {
+    setViewMode('local')
+    if (selectedIdRef.current === projectId) setTab('processes')
+    else {
+      openNextOn('processes')
+      setSelectedId(projectId)
+    }
+  }
+  useProjectSync({
+    projects,
+    loadProjects,
+    loadDetail,
+    selectedIdRef,
+    onCrash: ({ projectId, projectName, action: crashed, exitCode }) => {
+      // La instalación ya cuenta su propio final en «Dependencias».
+      if (crashed === 'install') return
+      notify(`«${projectName}» terminó con error${exitCode === null ? '' : ` (código ${exitCode})`}.`, 'error', {
+        label: 'Ver salida',
+        run: () => showOutput(projectId),
+      })
+    },
+  })
+  useTauriEvent<string>('tray://open-project', projectId => {
+    setModal(null)
+    openProject(projectId)
+  })
+  useTauriEvent<string>('tray://error', reportError)
   const github = useGitHub()
   const vault = useEnvVault(notify)
 
