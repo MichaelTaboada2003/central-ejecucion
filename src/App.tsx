@@ -12,10 +12,12 @@ import { type StatusFilter } from './lib/projects'
 import { useTauriEvent } from './lib/tauriEvent'
 import { useEnvVault } from './hooks/useEnvVault'
 import { useGitHub } from './hooks/useGitHub'
+import { useGitOverview } from './hooks/useGitOverview'
 import { reportError, useNotices } from './hooks/useNotices'
 import { useProjectDetail } from './hooks/useProjectDetail'
 import { useProjects } from './hooks/useProjects'
 import { useProjectSync } from './hooks/useProjectSync'
+import { useStable } from './hooks/useStable'
 import { GitHubLogo } from './components/GitHubLogo'
 import { LoadingScreen } from './components/Primitives'
 import { Toasts } from './components/Toasts'
@@ -56,6 +58,8 @@ export default function App() {
   const [deleteCandidate, setDeleteCandidate] = useState<Project | null>(null)
   const [defaultCloneDir, setDefaultCloneDir] = useState<string>('')
   const searchRef = useRef<HTMLInputElement>(null)
+
+  const [lastSession, setLastSession] = useState<string[]>([])
 
   const { notices, notify, dismiss } = useNotices()
   const clearSelection = useCallback(() => setSelectedId(null), [])
@@ -101,7 +105,8 @@ export default function App() {
   const vault = useEnvVault(notify)
 
   useEffect(() => {
-    void loadProjects(false)
+    void loadProjects(true)
+    void api.getLastSession().then(setLastSession).catch(() => {})
     void api.getDefaultCloneDir().then(dir => setDefaultCloneDir(dir)).catch(() => {})
   }, [loadProjects])
 
@@ -136,6 +141,8 @@ export default function App() {
   }, [])
   const openRegister = useCallback(() => setModal('register'), [])
 
+  const gitOverview = useGitOverview(!selectedId && viewMode === 'local', projects.length)
+
   const handleSearchChange = (value: string) => {
     setFilter(value)
     if (value.trim()) {
@@ -163,15 +170,15 @@ export default function App() {
   // Los tres son envoltorios finos sobre el hook: lo único que añade la
   // interfaz es detener la propagación del clic —vienen de botones dentro de
   // filas— y abrir la sección de archivados al archivar.
-  const handleTogglePin = (project: Project, e?: React.MouseEvent) => {
+  const handleTogglePin = useStable((project: Project, e?: React.MouseEvent) => {
     e?.stopPropagation()
     return togglePin(project)
-  }
+  })
 
-  const handleToggleArchive = (project: Project, e?: React.MouseEvent) => {
+  const handleToggleArchive = useStable((project: Project, e?: React.MouseEvent) => {
     e?.stopPropagation()
     return toggleArchive(project)
-  }
+  })
 
   const action = async (name: string, operation: () => Promise<unknown>) => {
     setBusy(name)
@@ -209,21 +216,60 @@ export default function App() {
     })
   }
 
-  const handleQuickRun = (project: Project, e: React.MouseEvent) => {
-    e.stopPropagation()
+  const handleQuickRun = useStable((project: Project, e?: React.MouseEvent) => {
+    e?.stopPropagation()
     return action(`run:quick:${project.id}`, async () => {
       await api.runProject({ projectId: project.id, action: 'dev' })
       notify(`Iniciado ${project.name}`)
     })
-  }
+  })
 
-  const handleQuickStop = (project: Project, e: React.MouseEvent) => {
-    e.stopPropagation()
+  const handleQuickStop = useStable((project: Project, e?: React.MouseEvent) => {
+    e?.stopPropagation()
     return action(`stop:quick:${project.id}`, async () => {
       await api.stopProject(project.id)
       notify(`Detenido ${project.name}`)
     })
+  })
+
+  const handleStopAll = () =>
+    action('stop-all', async () => {
+      const running = projects.filter(project => project.status === 'running')
+      const results = await Promise.allSettled(running.map(project => api.stopProject(project.id)))
+      const failed = running.filter((_, index) => results[index].status === 'rejected')
+      const stopped = running.length - failed.length
+      if (stopped) notify(stopped === 1 ? '1 proyecto detenido.' : `${stopped} proyectos detenidos.`)
+      if (failed.length) {
+        notify(`No se detuvo ${failed.map(project => project.name).join(', ')}: se lanzó fuera del panel.`, 'info')
+      }
+    })
+
+  // Lo que había en marcha al salir, descontando lo borrado o ya arrancado.
+  const resumable = useMemo(
+    () => projects.filter(project => lastSession.includes(project.id) && project.status !== 'running' && !project.isArchived),
+    [projects, lastSession]
+  )
+  const dismissSession = () => {
+    setLastSession([])
+    void api.clearLastSession().catch(() => {})
   }
+  const handleResume = () =>
+    action('resume', async () => {
+      const failures: string[] = []
+      // De uno en uno: cada arranque busca un puerto libre, y dos a la vez
+      // podrían elegir el mismo.
+      for (const project of resumable) {
+        try {
+          await api.runProject({ projectId: project.id, action: 'dev' })
+        } catch (error) {
+          failures.push(`${project.name}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      const started = resumable.length - failures.length
+      if (started) notify(started === 1 ? '1 servidor en marcha de nuevo.' : `${started} servidores en marcha de nuevo.`)
+      failures.forEach(failure => notify(failure, 'error'))
+      dismissSession()
+    })
 
   // Los metadatos sólo se recalculan al registrar o al pulsar «Actualizar» en un
   // proyecto, así que al cambiar el detector quedaban etiquetas de versiones
@@ -583,6 +629,11 @@ export default function App() {
               onTogglePin={handleTogglePin}
               onToggleArchive={handleToggleArchive}
               busy={busy}
+              gitOverview={gitOverview}
+              resumable={resumable}
+              onResume={() => void handleResume()}
+              onDismissResume={dismissSession}
+              onStopAll={() => void handleStopAll()}
             />
           )}
         </div>
@@ -670,8 +721,7 @@ export default function App() {
           }}
           onToggleRun={project => {
             setModal(null)
-            const fakeEvent = { stopPropagation() {} } as React.MouseEvent
-            void (project.status === 'running' ? handleQuickStop(project, fakeEvent) : handleQuickRun(project, fakeEvent))
+            void (project.status === 'running' ? handleQuickStop(project) : handleQuickRun(project))
           }}
           onVault={
             vault.totalCount > 0

@@ -376,6 +376,16 @@ export interface CrashReport {
   exitCode: number | null
 }
 
+/** Estado de git de un proyecto, resumido para la tabla del panel. */
+export interface GitOverview {
+  projectId: string
+  branch: string | null
+  changes: number
+  ahead: number
+  behind: number
+  hasRemote: boolean
+}
+
 export interface GitHubCache {
   status: GitHubAccountStatus
   repos: GitHubRepo[]

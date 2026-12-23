@@ -16,6 +16,7 @@ import type {
   WriteEnvFileResult,
   GitActionResult,
   GitHubCache,
+  GitOverview,
   GitStatusInfo,
   GitHubAccountStatus,
   GitHubRepo,
@@ -729,6 +730,29 @@ export const api = {
   listProjects: async (): Promise<Project[]> => {
     if (isTauri) return invoke<Project[]>('list_projects')
     return new Promise(res => setTimeout(() => res([...memoryProjects]), 50))
+  },
+
+  getGitOverview: async (): Promise<GitOverview[]> => {
+    if (isTauri) return invoke<GitOverview[]>('get_git_overview')
+    return memoryProjects
+      .filter(project => !project.isArchived)
+      .map((project, index) => ({
+        projectId: project.id,
+        branch: ['main', 'feat/ports-shell-ui', 'main', 'develop'][index % 4],
+        changes: [0, 3, 1, 0, 12][index % 5],
+        ahead: index % 3 === 1 ? 2 : 0,
+        behind: index % 6 === 5 ? 1 : 0,
+        hasRemote: index % 4 !== 3,
+      }))
+  },
+
+  getLastSession: async (): Promise<string[]> => {
+    if (isTauri) return invoke<string[]>('get_last_session')
+    return memoryProjects.filter(project => project.status === 'stopped' && project.devCommand).slice(0, 2).map(project => project.id)
+  },
+
+  clearLastSession: async (): Promise<void> => {
+    if (isTauri) return invoke<void>('clear_last_session')
   },
 
   /** Lo último que respondió GitHub, guardado en la base local. */

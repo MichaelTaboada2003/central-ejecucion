@@ -4538,9 +4538,6 @@ button.github-link-pill {
   .table-head, .table-row {
     grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr) 116px;
   }
-  .table-head span:nth-child(5), .table-row > span:nth-child(5) {
-    display: none;
-  }
   .github-table-head, .github-table-row {
     grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr);
   }
@@ -6444,7 +6441,47 @@ button.live-address:hover { background: var(--signal-subtle); }
 /* ==========================================================================
    TERCERA PASADA: consumo en vivo, git en la tabla, consola y avisos apilados
    ========================================================================== */
+.table-head, .table-row {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.25fr) minmax(0, 1.15fr) 156px 72px 76px 116px;
+}
+.table-row { cursor: pointer; transition: background var(--transition-fast), color var(--transition-fast); }
+.table-row:focus-visible { outline-offset: -2px; background: var(--bg-glass-hover); }
+@media (max-width: 1360px) {
+  .table-head, .table-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) 156px 68px 76px 116px; gap: 14px; }
+  .table-head .cell-stack, .table-row .cell-stack { display: none; }
+}
+
+.cell-git { min-width: 0; display: flex; flex-direction: column; gap: 3px; font: 400 12px var(--font-mono); }
+.git-branch-name { min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--text-secondary); }
+.git-branch-name svg { flex-shrink: 0; color: var(--text-muted); }
+.git-branch-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-counts { display: flex; gap: 8px; padding-left: 17px; color: var(--text-tertiary); font-size: 11px; white-space: nowrap; }
+.git-counts .pending { color: var(--accent-amber); }
+
+/* Retomar la sesión anterior */
+.resume-session {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--space-5);
+  padding: 12px 14px 12px 16px;
+  border: 1px solid var(--accent-primary-border);
+  border-radius: var(--radius-lg);
+  background: var(--accent-primary-subtle);
+}
+.resume-session > svg { flex-shrink: 0; color: var(--accent-primary-hover); }
+.resume-session p { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+.resume-session strong { font-weight: 500; }
+.resume-session p span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font: 400 12px var(--font-mono); }
+.resume-session button { height: 34px; }
+
+.link-button { margin-left: auto; padding: 2px 6px; color: var(--text-tertiary); font-size: 12.5px; border-radius: var(--radius-xs); }
+.link-button:hover:not(:disabled) { color: var(--accent-rose-hover); background: var(--accent-rose-subtle); }
+
 /* Consumo */
+.live-usage { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 14px; margin-top: 8px; color: var(--text-secondary); font: 400 12px var(--font-mono); font-variant-numeric: tabular-nums; }
+.live-usage small { color: var(--text-tertiary); font-size: 11px; }
+.live-usage > span { min-width: 58px; text-align: right; white-space: nowrap; }
 .sparkline { width: 100%; height: 22px; display: block; }
 .sparkline path, .metric-line { fill: none; stroke: var(--signal); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .metric-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); }
@@ -6504,3 +6541,4 @@ button.live-address:hover { background: var(--signal-subtle); }
 .toast-stack .toast.error { background: #24121b; border-color: var(--accent-rose-border); }
 .toast-stack .toast span { overflow-wrap: anywhere; }
 .toast .toast-action { flex-shrink: 0; padding: 4px 10px; opacity: 1; font-weight: 500; border: 1px solid var(--border-prominent); border-radius: var(--radius-xs); }
+.stack-more { color: var(--text-tertiary); font: normal 400 11px var(--font-mono); }
