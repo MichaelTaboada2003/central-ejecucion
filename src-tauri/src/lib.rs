@@ -150,6 +150,7 @@ pub fn run() {
             commands::github::safe_offload_project,
             // git
             commands::git::get_project_git_status,
+            commands::git::get_git_overview,
             commands::git::project_git_fetch,
             commands::git::project_git_pull,
             commands::git::project_git_push,

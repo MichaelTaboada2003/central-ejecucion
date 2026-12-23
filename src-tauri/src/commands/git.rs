@@ -10,6 +10,14 @@ pub fn get_project_git_status(project_id: String, state: tauri::State<'_, AppSta
     github::GitHubService::get_project_git_status(&root, token.as_deref())
 }
 
+/// Rama y cambios pendientes de todos los proyectos activos.
+#[tauri::command(async)]
+pub fn get_git_overview(state: tauri::State<'_, AppState>) -> Result<Vec<crate::domain::GitOverview>, String> {
+    let mut projects = state.with_storage(|db| db.list_projects())?;
+    projects.retain(|project| !project.is_archived);
+    Ok(github::GitHubService::git_overview(&projects))
+}
+
 /// Consulta a GitHub sin tocar el trabajo local. Se separa del `pull` a
 /// propósito: comprobar si hay novedades no debe cambiarte los ficheros.
 #[tauri::command(async)]

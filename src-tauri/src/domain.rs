@@ -336,6 +336,18 @@ pub struct SafeOffloadResult {
     pub message: String,
 }
 
+/// Estado de git de un proyecto, lo justo para una celda de la tabla.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitOverview {
+    pub project_id: String,
+    pub branch: Option<String>,
+    pub changes: usize,
+    pub ahead: usize,
+    pub behind: usize,
+    pub has_remote: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitStatusInfo {

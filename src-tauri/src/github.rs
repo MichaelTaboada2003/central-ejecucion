@@ -1,5 +1,5 @@
 use crate::domain::{
-    GitActionResult, GitFileChange, GitStatusInfo, GitHubAccountStatus, GitHubRepo,
+    GitActionResult, GitFileChange, GitOverview, GitStatusInfo, GitHubAccountStatus, GitHubRepo,
     Project, ProjectStatus, PublishToGitHubRequest,
 };
 use crate::scanner::scan_project;
@@ -7,9 +7,110 @@ use chrono::Utc;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 pub struct GitHubService;
+
+/// `/usr/bin/git` no es git: es un lanzador que en cada llamada pregunta a
+/// `xcrun` dónde está el de verdad. Se pregunta una vez y se usa ese.
+fn git_program() -> &'static Path {
+    static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+    PROGRAM.get_or_init(|| {
+        let shim = Path::new("/usr/bin/git");
+        let on_path = std::env::var_os("PATH")
+            .and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join("git")).find(|git| git.is_file()));
+        if cfg!(target_os = "macos") && on_path.as_deref().is_none_or(|git| git == shim) {
+            let resolved = Command::new("/usr/bin/xcrun")
+                .args(["--find", "git"])
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()));
+            if let Some(git) = resolved.filter(|git| git.is_file()) {
+                return git;
+            }
+        }
+        PathBuf::from("git")
+    })
+}
+
+#[derive(Default)]
+struct WorkingTree {
+    branch: Option<String>,
+    ahead: usize,
+    behind: usize,
+    changes: Vec<GitFileChange>,
+}
+
+/// Interpreta `git status --porcelain=v2 --branch`. El segundo valor dice si la
+/// rama tiene una rama de seguimiento contra la que contar.
+fn parse_working_tree(text: &str) -> (WorkingTree, bool) {
+    let mut tree = WorkingTree::default();
+    let mut tracked = false;
+    for line in text.lines() {
+        if let Some(header) = line.strip_prefix("# ") {
+            if let Some(name) = header.strip_prefix("branch.head ") {
+                tree.branch = (name != "(detached)").then(|| name.to_string());
+            } else if let Some(counts) = header.strip_prefix("branch.ab ") {
+                tracked = true;
+                for count in counts.split_whitespace() {
+                    if let Some(ahead) = count.strip_prefix('+') {
+                        tree.ahead = ahead.parse().unwrap_or(0);
+                    } else if let Some(behind) = count.strip_prefix('-') {
+                        tree.behind = behind.parse().unwrap_or(0);
+                    }
+                }
+            }
+            continue;
+        }
+        // Campos fijos que preceden a la ruta en cada tipo de línea.
+        let (code, path) = match line.split_once(' ') {
+            Some(("?", path)) => ("??", path),
+            Some(("1", rest)) => (rest.get(..2).unwrap_or(".M"), rest.splitn(8, ' ').nth(7).unwrap_or("")),
+            Some(("2", rest)) => (rest.get(..2).unwrap_or("R."), rest.splitn(9, ' ').nth(8).unwrap_or("")),
+            Some(("u", rest)) => (rest.get(..2).unwrap_or("UU"), rest.splitn(10, ' ').nth(9).unwrap_or("")),
+            _ => continue,
+        };
+        // En un renombrado la ruta nueva va delante y la vieja tras un tabulador.
+        let path = path.split('\t').next().unwrap_or(path);
+        if path.is_empty() {
+            continue;
+        }
+        let staged = !matches!(&code[..1], "." | "?");
+        let status = match if staged { &code[..1] } else { &code[1..] } {
+            "?" => "untracked",
+            "A" => "added",
+            "D" => "deleted",
+            "R" => "renamed",
+            _ => "modified",
+        };
+        tree.changes.push(GitFileChange { path: unquote_path(path), status: status.to_string(), staged });
+    }
+    (tree, tracked)
+}
+
+/// Git entrecomilla las rutas con comillas, barras inversas o controles.
+fn unquote_path(path: &str) -> String {
+    let Some(inner) = path.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) else {
+        return path.to_string();
+    };
+    let mut clean = String::with_capacity(inner.len());
+    let mut characters = inner.chars();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            clean.push(character);
+            continue;
+        }
+        match characters.next() {
+            Some('t') => clean.push('\t'),
+            Some('n') => clean.push('\n'),
+            Some(other) => clean.push(other),
+            None => {}
+        }
+    }
+    clean
+}
 
 impl GitHubService {
     pub fn resolve_token(custom_token: Option<&str>, storage_token: Option<String>) -> Option<String> {
@@ -73,7 +174,7 @@ impl GitHubService {
     /// vuelve nunca, el comando de Tauri no resuelve y el boton se queda girando
     /// hasta reiniciar la app. Medido: >2 min colgado frente a 0,9 s fallando.
     fn git(project_path: &Path) -> Command {
-        let mut command = Command::new("git");
+        let mut command = Command::new(git_program());
         command.current_dir(project_path);
         command
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -676,146 +777,45 @@ impl GitHubService {
             });
         }
 
-        // 1. Current branch
-        let branch_out = Self::git(project_path)
-            .args(["branch", "--show-current"])
-            .output();
-        let current_branch = match branch_out {
-            Ok(out) if out.status.success() => {
-                let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if name.is_empty() { None } else { Some(name) }
-            }
-            _ => None,
-        };
+        // Las tres consultas no dependen entre sí: en serie, y con una orden de
+        // git para cada dato suelto, abrir la pestaña costaba siete procesos.
+        let (working_tree, refs, last_commit) = std::thread::scope(|scope| {
+            let refs = scope.spawn(|| {
+                Self::git_text(project_path, &["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"])
+            });
+            let last_commit = scope.spawn(|| Self::git_text(project_path, &["log", "-1", "--format=%h|%s|%cr"]));
+            let working_tree = Self::working_tree(project_path);
+            (working_tree, refs.join().ok().flatten(), last_commit.join().ok().flatten())
+        });
+        let WorkingTree { branch: current_branch, ahead: ahead_count, behind: behind_count, changes: uncommitted_changes } =
+            working_tree.unwrap_or_default();
 
-        // 2. Remote URL
         let remote_url = Self::get_git_remote_url(project_path);
-        let remote_name = if remote_url.is_some() { Some("origin".to_string()) } else { None };
+        let remote_name = remote_url.as_ref().map(|_| "origin".to_string());
 
-        // 3. Local branches
         let mut branches = Vec::new();
-        if let Ok(out) = Self::git(project_path)
-            .args(["branch", "--format=%(refname:short)"])
-            .output()
-        {
-            if out.status.success() {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    let b = line.trim();
-                    if !b.is_empty() {
-                        branches.push(b.to_string());
-                    }
-                }
-            }
-        }
-
-        // 4. Remote branches
         let mut remote_branches = Vec::new();
-        if let Ok(out) = Self::git(project_path)
-            .args(["branch", "-r", "--format=%(refname:short)"])
-            .output()
-        {
-            if out.status.success() {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    let b = line.trim();
-                    if !b.is_empty() && !b.contains("HEAD ->") {
-                        remote_branches.push(b.to_string());
-                    }
+        for reference in refs.as_deref().unwrap_or_default().lines() {
+            if let Some(name) = reference.strip_prefix("refs/heads/") {
+                branches.push(name.to_string());
+            } else if let Some(name) = reference.strip_prefix("refs/remotes/") {
+                // `origin/HEAD` es un puntero a la rama por omisión, no una rama.
+                if !name.ends_with("/HEAD") {
+                    remote_branches.push(name.to_string());
                 }
             }
         }
 
-        // 5. Uncommitted changes (git status --porcelain=v1)
-        //
-        // `core.quotepath=false` evita que git escape los acentos («\303\261.txt»):
-        // esas rutas se muestran al usuario y ahora ademas se le pasan de vuelta a
-        // `git commit` como pathspec, asi que tienen que ser las de verdad.
-        let mut uncommitted_changes = Vec::new();
-        if let Ok(out) = Self::git(project_path)
-            .args(["-c", "core.quotepath=false", "status", "--porcelain"])
-            .output()
-        {
-            if out.status.success() {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    if line.len() >= 4 {
-                        let staged_code = &line[0..1];
-                        let unstaged_code = &line[1..2];
-                        // Un renombrado llega como «R  antes -> despues»: la ruta
-                        // que existe en el disco, y la unica que vale como
-                        // pathspec, es la de despues.
-                        let raw = line[3..].trim();
-                        let path = raw.split_once(" -> ").map(|(_, nuevo)| nuevo).unwrap_or(raw).trim().to_string();
-                        let (status, staged) = if staged_code != " " && staged_code != "?" {
-                            let s = match staged_code {
-                                "M" => "modified",
-                                "A" => "added",
-                                "D" => "deleted",
-                                "R" => "renamed",
-                                _ => "modified",
-                            };
-                            (s.to_string(), true)
-                        } else {
-                            let s = match unstaged_code {
-                                "M" => "modified",
-                                "D" => "deleted",
-                                "?" => "untracked",
-                                _ => "modified",
-                            };
-                            (s.to_string(), false)
-                        };
-                        uncommitted_changes.push(GitFileChange { path, status, staged });
-                    }
-                }
-            }
-        }
-
-        // 6. Ahead / behind counts
-        let mut ahead_count = 0;
-        let mut behind_count = 0;
-        let mut upstream_ok = false;
-        if let Ok(out) = Self::git(project_path)
-            .args(["rev-list", "--left-right", "--count", "HEAD...@{u}"])
-            .output()
-        {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                let parts: Vec<&str> = text.split_whitespace().collect();
-                if parts.len() == 2 {
-                    ahead_count = parts[0].parse::<usize>().unwrap_or(0);
-                    behind_count = parts[1].parse::<usize>().unwrap_or(0);
-                    upstream_ok = true;
-                }
-            }
-        }
-        // Una rama recien creada no tiene rama de seguimiento, asi que la consulta
-        // anterior falla y el fallo se ignoraba: el panel mostraba «0 por subir» y
-        // daba el repositorio por sincronizado teniendo commits sin publicar. Se
-        // cuenta lo que no esta en ningun remoto.
-        if !upstream_ok {
-            if let Ok(out) = Self::git(project_path)
-                .args(["rev-list", "--count", "HEAD", "--not", "--remotes"])
-                .output()
-            {
-                if out.status.success() {
-                    ahead_count = String::from_utf8_lossy(&out.stdout).trim().parse::<usize>().unwrap_or(0);
-                }
-            }
-        }
-
-        // 7. Last commit info
         let mut last_commit_message = None;
         let mut last_commit_hash = None;
         let mut last_commit_date = None;
-        if let Ok(out) = Self::git(project_path)
-            .args(["log", "-1", "--format=%h|%s|%cr"])
-            .output()
-        {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                let parts: Vec<&str> = text.trim().splitn(3, '|').collect();
-                if parts.len() == 3 {
-                    last_commit_hash = Some(parts[0].to_string());
-                    last_commit_message = Some(parts[1].to_string());
-                    last_commit_date = Some(parts[2].to_string());
+        if let Some(text) = last_commit {
+            // El asunto puede llevar barras: la fecha es lo que va tras la última.
+            if let Some((hash, rest)) = text.trim().split_once('|') {
+                if let Some((subject, date)) = rest.rsplit_once('|') {
+                    last_commit_hash = Some(hash.to_string());
+                    last_commit_message = Some(subject.to_string());
+                    last_commit_date = Some(date.to_string());
                 }
             }
         }
@@ -838,6 +838,60 @@ impl GitHubService {
             is_clean,
             last_fetch_at: Self::last_fetch_at(project_path),
         })
+    }
+
+    fn git_text(project_path: &Path, args: &[&str]) -> Option<String> {
+        let output = Self::git(project_path).args(args).output().ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Rama, distancia con el remoto y cambios sin confirmar, en una sola orden.
+    fn working_tree(project_path: &Path) -> Option<WorkingTree> {
+        // `--no-optional-locks`: mirar el estado no debe bloquear el índice si el
+        // usuario está usando git en su terminal en ese momento.
+        let text = Self::git_text(
+            project_path,
+            &["--no-optional-locks", "-c", "core.quotepath=false", "status", "--porcelain=v2", "--branch"],
+        )?;
+        let (mut tree, tracked) = parse_working_tree(&text);
+        // Una rama recién creada no tiene rama de seguimiento: se cuenta lo que
+        // no está en ningún remoto, o el panel la daría por sincronizada.
+        if !tracked {
+            tree.ahead = Self::git_text(project_path, &["rev-list", "--count", "HEAD", "--not", "--remotes"])
+                .and_then(|count| count.trim().parse().ok())
+                .unwrap_or(0);
+        }
+        Some(tree)
+    }
+
+    /// Resumen de git de muchos proyectos a la vez, para la tabla del panel.
+    pub fn git_overview(projects: &[Project]) -> Vec<GitOverview> {
+        const WORKERS: usize = 6;
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let rows = std::sync::Mutex::new(Vec::with_capacity(projects.len()));
+        std::thread::scope(|scope| {
+            for _ in 0..WORKERS.min(projects.len()) {
+                scope.spawn(|| {
+                    while let Some(project) = projects.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let root = Path::new(&project.canonical_path);
+                        if !root.join(".git").exists() {
+                            continue;
+                        }
+                        let Some(tree) = Self::working_tree(root) else { continue };
+                        let row = GitOverview {
+                            project_id: project.id.clone(),
+                            branch: tree.branch,
+                            changes: tree.changes.len(),
+                            ahead: tree.ahead,
+                            behind: tree.behind,
+                            has_remote: Self::get_git_remote_url(root).is_some(),
+                        };
+                        rows.lock().unwrap_or_else(|error| error.into_inner()).push(row);
+                    }
+                });
+            }
+        });
+        rows.into_inner().unwrap_or_else(|error| error.into_inner())
     }
 
     /// Marca de tiempo del último `git fetch`, leída de `.git/FETCH_HEAD`, que
@@ -1565,5 +1619,32 @@ mod tests {
         assert_eq!(GitHubService::sanitize_topic("C++").as_deref(), Some("cpp"));
         assert_eq!(GitHubService::sanitize_topic("   ").as_deref(), None);
         assert_eq!(GitHubService::sanitize_topic("---").as_deref(), None);
+    }
+
+    #[test]
+    fn parses_every_kind_of_status_line() {
+        let zeros = "0000000 0000000";
+        let text = format!(
+            "# branch.oid abc\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +2 -3\n\
+             1 .M N... 100644 100644 100644 {zeros} src/con espacio.ts\n\
+             1 A. N... 000000 100644 100644 {zeros} nuevo.ts\n\
+             1 .D N... 100644 100644 000000 {zeros} viejo.ts\n\
+             2 R. N... 100644 100644 100644 {zeros} R100 despues.ts\tantes.ts\n\
+             u UU N... 100644 100644 100644 100644 {zeros} 0000000 conflicto.ts\n\
+             ? \"raro\\\"nombre.md\"\n"
+        );
+        let (tree, tracked) = parse_working_tree(&text);
+        assert!(tracked);
+        assert_eq!((tree.branch.as_deref(), tree.ahead, tree.behind), (Some("main"), 2, 3));
+        let rows: Vec<_> = tree.changes.iter().map(|c| (c.path.as_str(), c.status.as_str(), c.staged)).collect();
+        assert_eq!(rows, [
+            ("src/con espacio.ts", "modified", false),
+            ("nuevo.ts", "added", true),
+            ("viejo.ts", "deleted", false),
+            ("despues.ts", "renamed", true),
+            ("conflicto.ts", "modified", true),
+            ("raro\"nombre.md", "untracked", false),
+        ]);
+        assert!(parse_working_tree("# branch.head (detached)\n").0.branch.is_none());
     }
 }
