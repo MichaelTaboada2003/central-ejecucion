@@ -15,6 +15,7 @@ import type {
   SaveEnvVarRequest,
   WriteEnvFileResult,
   GitActionResult,
+  GitHubCache,
   GitStatusInfo,
   GitHubAccountStatus,
   GitHubRepo,
@@ -728,6 +729,12 @@ export const api = {
   listProjects: async (): Promise<Project[]> => {
     if (isTauri) return invoke<Project[]>('list_projects')
     return new Promise(res => setTimeout(() => res([...memoryProjects]), 50))
+  },
+
+  /** Lo último que respondió GitHub, guardado en la base local. */
+  getGitHubCache: async (): Promise<GitHubCache | null> => {
+    if (isTauri) return invoke<GitHubCache | null>('get_github_cache')
+    return null
   },
 
   registerProject: async (path: string, name?: string, tags: string[] = []): Promise<Project> => {

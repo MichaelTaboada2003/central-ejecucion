@@ -9,9 +9,26 @@ pub fn get_github_status(custom_token: Option<String>, state: tauri::State<'_, A
     github::GitHubService::get_account_status(token.as_deref())
 }
 
+/// Cuenta y catálogo tal como los devolvió GitHub la última vez.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubCache {
+    pub status: GitHubAccountStatus,
+    pub repos: Vec<GitHubRepo>,
+    pub saved_at: String,
+}
+
+#[tauri::command(async)]
+pub fn get_github_cache(state: tauri::State<'_, AppState>) -> Result<Option<GitHubCache>, String> {
+    let saved = state.with_storage(|db| db.get_setting(crate::GITHUB_CACHE_KEY))?;
+    Ok(saved.and_then(|json| serde_json::from_str(&json).ok()))
+}
+
 #[tauri::command(async)]
 pub fn save_github_token(token: String, state: tauri::State<'_, AppState>) -> Result<GitHubAccountStatus, String> {
     state.with_storage(|db| db.set_setting(GITHUB_TOKEN_KEY, &token))?;
+    // Lo guardado puede ser de otra cuenta.
+    state.with_storage(|db| db.set_setting(crate::GITHUB_CACHE_KEY, ""))?;
     github::GitHubService::get_account_status(Some(&token))
 }
 
@@ -19,7 +36,16 @@ pub fn save_github_token(token: String, state: tauri::State<'_, AppState>) -> Re
 pub fn list_github_repos(custom_token: Option<String>, state: tauri::State<'_, AppState>) -> Result<Vec<GitHubRepo>, String> {
     let token = state.github_token(custom_token.as_deref());
     let local_projects = state.with_storage(|db| db.list_projects())?;
-    github::GitHubService::list_repos(token.as_deref(), &local_projects)
+    let repos = github::GitHubService::list_repos(token.as_deref(), &local_projects)?;
+    // La copia es solo una comodidad: si no se puede guardar, no se avisa.
+    if let Ok(status) = github::GitHubService::get_account_status(token.as_deref()) {
+        let cache = GitHubCache { status, repos, saved_at: chrono::Utc::now().to_rfc3339() };
+        if let Ok(json) = serde_json::to_string(&cache) {
+            let _ = state.with_storage(|db| db.set_setting(crate::GITHUB_CACHE_KEY, &json));
+        }
+        return Ok(cache.repos);
+    }
+    Ok(repos)
 }
 
 #[tauri::command(async)]

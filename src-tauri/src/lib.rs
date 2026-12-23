@@ -32,6 +32,8 @@ pub(crate) const GITHUB_TOKEN_KEY: &str = "github_token";
 pub(crate) const DEFAULT_CLONE_DIR_KEY: &str = "default_clone_dir";
 /// Servidores que estaban en marcha al cerrar la app (JSON con sus ids).
 pub(crate) const LAST_SESSION_KEY: &str = "last_session";
+/// Última respuesta de GitHub, para pintar la vista sin esperar a la red.
+pub(crate) const GITHUB_CACHE_KEY: &str = "github_cache";
 
 pub struct AppState {
     pub(crate) storage: Arc<Mutex<Storage>>,
@@ -169,6 +171,7 @@ pub fn run() {
             commands::settings::pick_folder,
             // github
             commands::github::get_github_status,
+            commands::github::get_github_cache,
             commands::github::save_github_token,
             commands::github::list_github_repos,
             commands::github::clone_github_repo,

@@ -287,7 +287,7 @@ export default function App() {
       })
       setCloneCandidate(null)
       await loadProjects(true)
-      await github.load()
+      void github.load()
       setSelectedId(project.id)
       setViewMode('local')
       notify(`Repositorio «${repo.name}» clonado en «${project.path}» y registrado exitosamente.`)
@@ -318,7 +318,7 @@ export default function App() {
         setSelectedId(null)
       }
       await loadProjects(true)
-      await github.load()
+      void github.load()
       // Las variables del proyecto acaban de quedarse huérfanas: sin recontar,
       // la bóveda no aparecería en la barra lateral hasta reiniciar la app.
       await vault.loadCount()
@@ -338,7 +338,7 @@ export default function App() {
         setSelectedId(null)
       }
       await loadProjects(true)
-      await github.load()
+      void github.load()
       await vault.loadCount()
       notify(
 `Proyecto «${candidate.name}» y sus archivos locales eliminados de tu computador.` +

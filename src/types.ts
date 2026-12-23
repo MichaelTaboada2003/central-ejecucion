@@ -356,3 +356,9 @@ export interface AdoptEnvVarsRequest {
   projectId: string
   scope?: string | null
 }
+
+export interface GitHubCache {
+  status: GitHubAccountStatus
+  repos: GitHubRepo[]
+  savedAt: string
+}
