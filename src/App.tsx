@@ -1,9 +1,6 @@
 import {
-  AlertTriangle,
-  Check,
   Command,
   Database,
-  Radio,
   Search,
   Settings2,
   X,
@@ -19,8 +16,8 @@ import { useProjectDetail } from './hooks/useProjectDetail'
 import { useProjects } from './hooks/useProjects'
 import { useProjectSync } from './hooks/useProjectSync'
 import { GitHubLogo } from './components/GitHubLogo'
-import { Modal } from './components/Modal'
 import { LoadingScreen } from './components/Primitives'
+import { Toasts } from './components/Toasts'
 import { Dashboard } from './features/dashboard/Dashboard'
 import { EnvVaultView } from './features/env/EnvVaultView'
 import { GitHubHubView } from './features/github/GitHubHubView'
@@ -59,7 +56,7 @@ export default function App() {
   const [defaultCloneDir, setDefaultCloneDir] = useState<string>('')
   const searchRef = useRef<HTMLInputElement>(null)
 
-  const { notice, notify, dismiss } = useNotices()
+  const { notices, notify, dismiss } = useNotices()
   const clearSelection = useCallback(() => setSelectedId(null), [])
   const selectFirst = useCallback((projectId: string) => setSelectedId(projectId), [])
 
@@ -564,21 +561,7 @@ export default function App() {
         </div>
       </section>
 
-      {notice && (
-        <div className={`toast ${notice.kind}`} role="status">
-          {notice.kind === 'success' ? (
-            <Check size={16} color="var(--accent-primary)" />
-          ) : notice.kind === 'info' ? (
-            <Radio size={16} color="var(--accent-cyan)" />
-          ) : (
-            <AlertTriangle size={16} color="var(--accent-rose)" />
-          )}
-          <span>{notice.text}</span>
-          <button aria-label="Cerrar mensaje" onClick={dismiss}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
+      <Toasts notices={notices} onDismiss={dismiss} />
 
       {offloadCandidate && (
         <SafeOffloadModal

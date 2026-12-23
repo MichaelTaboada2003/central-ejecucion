@@ -1,10 +1,21 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type NoticeKind = 'success' | 'error' | 'info'
+export interface NoticeAction {
+  label: string
+  run: () => void
+}
 export interface Notice {
+  id: number
   kind: NoticeKind
   text: string
+  action?: NoticeAction
 }
+
+/** Avisos a la vez en pantalla. Al llegar otro se va el más antiguo. */
+const VISIBLE_LIMIT = 3
+/** Hay que poder leer un error, y pulsar el botón de un aviso que lo trae. */
+const lifetime = (notice: Notice) => (notice.action ? 12_000 : notice.kind === 'error' ? 9_000 : 5_000)
 
 /** Un error atrapado en cualquier parte llega al aviso global sin tener que
  *  pasar el `notify` por media docena de props. */
@@ -15,30 +26,35 @@ export function reportError(error: unknown): void {
 }
 
 /**
- * Avisos de la interfaz. Se cierran solos —antes se quedaban tapando la
- * pantalla hasta pulsar la X— y los errores tardan más en irse que los éxitos
- * porque hay que poder leerlos.
+ * Avisos de la interfaz. Había sitio para uno solo: el «Detenido» de un proyecto
+ * borraba el error del anterior antes de que diera tiempo a leerlo.
  */
 export function useNotices() {
-  const [notice, setNotice] = useState<Notice | null>(null)
+  const [notices, setNotices] = useState<Notice[]>([])
+  const nextId = useRef(0)
+  const timers = useRef(new Map<number, number>())
 
-  const notify = useCallback((text: string, kind: NoticeKind = 'success') => {
-    setNotice({ kind, text })
+  const dismiss = useCallback((id: number) => {
+    window.clearTimeout(timers.current.get(id))
+    timers.current.delete(id)
+    setNotices(current => current.filter(notice => notice.id !== id))
   }, [])
 
-  const dismiss = useCallback(() => setNotice(null), [])
+  const notify = useCallback(
+    (text: string, kind: NoticeKind = 'success', action?: NoticeAction) => {
+      const notice: Notice = { id: nextId.current++, kind, text, action }
+      // Un aviso repetido se renueva en vez de apilarse.
+      setNotices(current => [...current.filter(other => other.text !== text), notice].slice(-VISIBLE_LIMIT))
+      timers.current.set(notice.id, window.setTimeout(() => dismiss(notice.id), lifetime(notice)))
+    },
+    [dismiss]
+  )
 
   useEffect(() => {
-    const handler = (event: Event) => setNotice({ kind: 'error', text: (event as CustomEvent<string>).detail })
+    const handler = (event: Event) => notify((event as CustomEvent<string>).detail, 'error')
     window.addEventListener('dev-command-error', handler)
     return () => window.removeEventListener('dev-command-error', handler)
-  }, [])
+  }, [notify])
 
-  useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(null), notice.kind === 'error' ? 9000 : 5000)
-    return () => window.clearTimeout(timer)
-  }, [notice])
-
-  return { notice, notify, dismiss }
+  return { notices, notify, dismiss }
 }

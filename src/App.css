@@ -6440,3 +6440,14 @@ button.live-address:hover { background: var(--signal-subtle); }
 .port-number { font-weight: 500; }
 .port-row.mine .port-number { color: var(--signal); }
 .port-spectrum-sweep::after { background: linear-gradient(90deg, transparent, rgba(16, 185, 129, 0.08) 85%, rgba(52, 211, 153, 0.45)); }
+
+/* ==========================================================================
+   TERCERA PASADA: consumo en vivo, git en la tabla, consola y avisos apilados
+   ========================================================================== */
+
+/* Avisos apilados */
+.toast-stack { position: fixed; right: 24px; bottom: 24px; z-index: 50; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.toast-stack .toast { position: static; max-width: 460px; pointer-events: auto; color: var(--text-primary); background: var(--bg-surface-2); border-color: var(--border-muted); font-size: 13px; }
+.toast-stack .toast.error { background: #24121b; border-color: var(--accent-rose-border); }
+.toast-stack .toast span { overflow-wrap: anywhere; }
+.toast .toast-action { flex-shrink: 0; padding: 4px 10px; opacity: 1; font-weight: 500; border: 1px solid var(--border-prominent); border-radius: var(--radius-xs); }
