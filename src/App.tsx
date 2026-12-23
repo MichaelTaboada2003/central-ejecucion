@@ -8,7 +8,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
 
-import { type StatusFilter } from './lib/projects'
+import { projectKind, type StatusFilter } from './lib/projects'
 import { useTauriEvent } from './lib/tauriEvent'
 import { useEnvVault } from './hooks/useEnvVault'
 import { useGitHub } from './hooks/useGitHub'
@@ -31,6 +31,7 @@ import { Palette } from './features/modals/Palette'
 import { RegisterModal } from './features/modals/RegisterModal'
 import { SafeOffloadModal } from './features/modals/SafeOffloadModal'
 import { SettingsModal } from './features/modals/SettingsModal'
+import { ShortcutsModal } from './features/modals/ShortcutsModal'
 import { PortRadarView } from './features/ports/PortRadarView'
 import { ProjectWorkspace } from './features/project/ProjectWorkspace'
 import { Sidebar, type ViewMode } from './features/shell/Sidebar'
@@ -41,7 +42,7 @@ import type {
 } from './types'
 import './App.css'
 
-type Modal = 'register' | 'settings' | 'palette' | null
+type Modal = 'register' | 'settings' | 'palette' | 'shortcuts' | null
 
 
 export default function App() {
@@ -110,26 +111,6 @@ export default function App() {
     void api.getDefaultCloneDir().then(dir => setDefaultCloneDir(dir)).catch(() => {})
   }, [loadProjects])
 
-  useEffect(() => {
-    const onKeydown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        setModal('palette')
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
-        event.preventDefault()
-        searchRef.current?.focus()
-        searchRef.current?.select()
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') {
-        event.preventDefault()
-        setModal('register')
-      }
-    }
-    window.addEventListener('keydown', onKeydown)
-    return () => window.removeEventListener('keydown', onKeydown)
-  }, [])
-
   // Estables a propósito: son props de la barra lateral memoizada.
   const navigate = useCallback((view: ViewMode) => {
     setSelectedId(null)
@@ -153,8 +134,12 @@ export default function App() {
 
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
+      event.preventDefault()
       setFilter('')
       searchRef.current?.blur()
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      document.querySelector<HTMLElement>('.project-table .table-row')?.focus()
     }
   }
 
@@ -315,6 +300,13 @@ export default function App() {
   const launchTool = (tool: string) =>
     detail && action(`tool:${tool}`, () => api.launchTool(detail.project.id, tool))
 
+  const toggleActiveProject = () => {
+    if (!activeDetail || busy) return
+    const { project } = activeDetail
+    if (project.status === 'running') void handleQuickStop(project)
+    else if (project.devCommand && projectKind(project) === 'service') void handleQuickRun(project)
+  }
+
   const refreshSettings = useCallback(async () => {
     const [settings, cloneDir] = await Promise.all([
       api.getIdeSettings(),
@@ -325,6 +317,46 @@ export default function App() {
     setModal('settings')
   }, [])
   const openSettings = useCallback(() => void refreshSettings().catch(reportError), [refreshSettings])
+
+  const onShortcut = useStable((event: KeyboardEvent) => {
+    if (event.defaultPrevented) return
+    const modalOpen = document.querySelector('.modal-backdrop') !== null
+    if (event.key === 'Escape') {
+      const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select')
+      if (!modalOpen && !typing && selectedId) setSelectedId(null)
+      return
+    }
+    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return
+    const shortcuts: Record<string, () => void> = {
+      k: () => setModal('palette'),
+      n: () => setModal('register'),
+      '/': () => setModal('shortcuts'),
+      ',': openSettings,
+      f: () => {
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      },
+      r: () => {
+        if (busy) return
+        if (activeDetail) void handleRefresh()
+        else void handleRefreshAll()
+      },
+      '1': () => navigate('local'),
+      '2': () => navigate('github'),
+      '3': () => navigate('ports'),
+      '4': () => vault.totalCount > 0 && navigate('vault'),
+      Enter: toggleActiveProject,
+    }
+    const run = shortcuts[event.key.length === 1 ? event.key.toLowerCase() : event.key]
+    // Con un diálogo abierto solo se puede saltar a la paleta.
+    if (!run || (modalOpen && event.key.toLowerCase() !== 'k')) return
+    event.preventDefault()
+    run()
+  })
+  useEffect(() => {
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
+  }, [onShortcut])
 
   const register = async (path: string, name: string, tags: string[]) => {
     await action('register', async () => {
@@ -733,6 +765,8 @@ export default function App() {
               : undefined
           }
           onRefreshAll={() => void handleRefreshAll()}
+          onStopAll={stats.running > 1 ? () => void handleStopAll() : undefined}
+          onShortcuts={() => setModal('shortcuts')}
           onSelectProject={id => {
             setSelectedId(id)
             setViewMode('local')
@@ -749,6 +783,8 @@ export default function App() {
           busy={busy === 'cleanup'}
         />
       )}
+
+      {modal === 'shortcuts' && <ShortcutsModal onClose={() => setModal(null)} />}
     </main>
   )
 }

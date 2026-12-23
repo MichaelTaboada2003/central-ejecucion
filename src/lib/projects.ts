@@ -47,7 +47,17 @@ export function searchProjects(projects: Project[], query: string): Project[] {
   if (tokens.length === 0) return projects
 
   return projects.filter(project => {
-    const haystack = normalizeSearchText(
+    const haystack = searchableText(project)
+    return tokens.every(token => haystack.includes(token))
+  })
+}
+
+/** El texto de cada proyecto se normaliza una vez, no en cada pulsación. */
+const searchableCache = new WeakMap<Project, string>()
+function searchableText(project: Project): string {
+  const cached = searchableCache.get(project)
+  if (cached !== undefined) return cached
+  const text = normalizeSearchText(
       [
         project.name || '',
         project.path || '',
@@ -62,9 +72,47 @@ export function searchProjects(projects: Project[], query: string): Project[] {
         project.kind || '',
         project.status || '',
       ].join(' ')
-    )
-    return tokens.every(token => haystack.includes(token))
-  })
+  )
+  searchableCache.set(project, text)
+  return text
+}
+
+/** ¿Aparecen las letras de `token` en orden? «cej» encuentra «central-ejecucion». */
+function isSubsequence(token: string, text: string): boolean {
+  let at = 0
+  for (const letter of text) if (letter === token[at]) at++
+  return at === token.length
+}
+
+/** Qué tan buena es una coincidencia: menos es mejor, `null` es ninguna. */
+function matchScore(project: Project, token: string): number | null {
+  const name = normalizeSearchText(project.name)
+  if (name.startsWith(token)) return 0
+  const at = name.indexOf(token)
+  if (at > 0) return /[^a-z0-9]/.test(name[at - 1]) ? 1 : 2
+  if (searchableText(project).includes(token)) return 3
+  return token.length > 1 && isSubsequence(token, name) ? 4 : null
+}
+
+/** Como `searchProjects`, pero ordenado por relevancia y tolerante a
+ *  abreviaturas: es lo que se espera de la paleta de comandos. */
+export function rankProjects(projects: Project[], query: string): Project[] {
+  const tokens = normalizeSearchText(query.trim()).split(/\s+/).filter(Boolean)
+  if (!tokens.length) return projects
+  const scored: Array<{ project: Project; score: number }> = []
+  for (const project of projects) {
+    let score = 0
+    for (const token of tokens) {
+      const partial = matchScore(project, token)
+      if (partial === null) {
+        score = -1
+        break
+      }
+      score += partial
+    }
+    if (score >= 0) scored.push({ project, score })
+  }
+  return scored.sort((a, b) => a.score - b.score).map(({ project }) => project)
 }
 
 /** Los archivados solo aparecen cuando se piden explícitamente. */

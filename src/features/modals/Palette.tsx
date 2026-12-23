@@ -1,6 +1,7 @@
 import {
   Archive,
   ChevronRight,
+  Keyboard,
   KeyRound,
   LayoutDashboard,
   CircleStop,
@@ -16,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '../../components/Modal'
 import { GitHubLogo } from '../../components/GitHubLogo'
 import { StatusDot } from '../../components/Status'
-import { normalizeSearchText, projectKind, searchProjects } from '../../lib/projects'
+import { normalizeSearchText, projectKind, rankProjects } from '../../lib/projects'
 import type { Project } from '../../types'
 
 interface PaletteAction {
@@ -48,6 +49,8 @@ export function Palette({
   onPorts,
   onToggleRun,
   onRefreshAll,
+  onStopAll,
+  onShortcuts,
   projects = [],
   onSelectProject,
 }: {
@@ -61,6 +64,9 @@ export function Palette({
   /** Arranca o detiene el proyecto sin salir de la paleta (⌘↵). */
   onToggleRun?: (project: Project) => void
   onRefreshAll?: () => void
+  /** Solo se ofrece con más de un proyecto en marcha. */
+  onStopAll?: () => void
+  onShortcuts?: () => void
   projects?: Project[]
   onSelectProject?: (projectId: string) => void
 }) {
@@ -152,8 +158,33 @@ export function Palette({
       })
     }
 
+    if (onStopAll) {
+      list.push({
+        id: 'stop-all',
+        label: 'Detener todo lo que está en marcha',
+        icon: <CircleStop size={15} color="var(--accent-rose)" />,
+        perform: () => {
+          onClose()
+          onStopAll()
+        },
+        category: 'action',
+      })
+    }
+
+    if (onShortcuts) {
+      list.push({
+        id: 'shortcuts',
+        label: 'Ver los atajos de teclado',
+        shortcut: '⌘/',
+        icon: <Keyboard size={15} color="var(--text-secondary)" />,
+        perform: onShortcuts,
+        category: 'action',
+      })
+    }
+
     list.push({
       id: 'settings',
+      shortcut: '⌘,',
       label: 'Configurar editores e IDEs',
       icon: <Settings2 size={15} color="var(--text-secondary)" />,
       perform: () => {
@@ -164,7 +195,7 @@ export function Palette({
     })
 
     return list
-  }, [onClose, onRegister, onDashboard, onGitHub, onVault, onPorts, onRefreshAll, onSettings])
+  }, [onClose, onRegister, onDashboard, onGitHub, onVault, onPorts, onRefreshAll, onStopAll, onShortcuts, onSettings])
 
   const filteredActions = useMemo(() => {
     const normalized = normalizeSearchText(query.trim())
@@ -178,7 +209,7 @@ export function Palette({
 
   const matchingProjects = useMemo(() => {
     if (!projects.length) return []
-    return searchProjects(projects, query).slice(0, 10)
+    return rankProjects(projects, query).slice(0, 10)
   }, [projects, query])
 
   const projectItems: PaletteProjectItem[] = useMemo(() => {
@@ -195,9 +226,11 @@ export function Palette({
     }))
   }, [matchingProjects, onSelectProject, onClose])
 
+  const projectsFirst = query.trim() !== '' && projectItems.length > 0
   const allItems: PaletteItem[] = useMemo(() => {
-    return [...filteredActions, ...projectItems]
-  }, [filteredActions, projectItems])
+    // Quien escribe suele buscar un proyecto: su mejor resultado va primero.
+    return projectsFirst ? [...projectItems, ...filteredActions] : [...filteredActions, ...projectItems]
+  }, [filteredActions, projectItems, projectsFirst])
 
   // Resetear o acotar índice al cambiar resultados
   useEffect(() => {
@@ -258,12 +291,12 @@ export function Palette({
           />
         </div>
 
-        <div className="palette-results-list" ref={listRef} tabIndex={-1}>
+        <div className={`palette-results-list ${projectsFirst ? 'projects-first' : ''}`} ref={listRef} tabIndex={-1}>
           {filteredActions.length > 0 && (
-            <div className="palette-group">
+            <div className="palette-group actions">
               <div className="palette-group-heading">Acciones</div>
               {filteredActions.map((action, idx) => {
-                const itemIndex = idx
+                const itemIndex = projectsFirst ? projectItems.length + idx : idx
                 const isSelected = itemIndex === selectedIndex
                 return (
                   <button
@@ -286,7 +319,7 @@ export function Palette({
             <div className="palette-group">
               <div className="palette-group-heading">Proyectos ({projectItems.length})</div>
               {projectItems.map((item, idx) => {
-                const itemIndex = filteredActions.length + idx
+                const itemIndex = projectsFirst ? idx : filteredActions.length + idx
                 const isSelected = itemIndex === selectedIndex
                 const { project } = item
                 return (

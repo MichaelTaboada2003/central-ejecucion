@@ -6541,4 +6541,16 @@ button.live-address:hover { background: var(--signal-subtle); }
 .toast-stack .toast.error { background: #24121b; border-color: var(--accent-rose-border); }
 .toast-stack .toast span { overflow-wrap: anywhere; }
 .toast .toast-action { flex-shrink: 0; padding: 4px 10px; opacity: 1; font-weight: 500; border: 1px solid var(--border-prominent); border-radius: var(--radius-xs); }
+
+/* Atajos */
+.shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5) var(--space-7); padding: var(--space-2) 0; }
+.shortcuts h3 { margin-bottom: 6px; color: var(--text-tertiary); font-size: 12px; font-weight: 500; letter-spacing: 0; }
+.shortcuts dl > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; font-size: 13px; }
+.shortcuts dt { color: var(--text-secondary); }
+.shortcuts dd { display: flex; gap: 4px; flex-shrink: 0; }
+.shortcuts kbd { min-width: 22px; padding: 2px 6px; text-align: center; color: var(--text-primary); font: 500 11px var(--font-mono); border: 1px solid var(--border-muted); border-radius: var(--radius-xs); background: var(--bg-surface-0); }
+
+.palette-results-list.projects-first { display: flex; flex-direction: column; }
+.projects-first .palette-group.actions { order: 1; }
+.projects-first .palette-hints { order: 2; }
 .stack-more { color: var(--text-tertiary); font: normal 400 11px var(--font-mono); }
