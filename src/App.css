@@ -6542,6 +6542,12 @@ button.live-address:hover { background: var(--signal-subtle); }
 .toast-stack .toast span { overflow-wrap: anywhere; }
 .toast .toast-action { flex-shrink: 0; padding: 4px 10px; opacity: 1; font-weight: 500; border: 1px solid var(--border-prominent); border-radius: var(--radius-xs); }
 
+/* Vista caída */
+.view-error { max-width: 560px; margin: 12vh auto 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.view-error h2 { font-size: 18px; }
+.view-error p { color: var(--text-tertiary); }
+.view-error code { max-width: 100%; padding: 8px 10px; overflow-wrap: anywhere; color: var(--accent-rose-hover); font: 400 12px var(--font-mono); background: var(--bg-surface-1); border-radius: var(--radius-xs); }
+
 /* Atajos */
 .shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5) var(--space-7); padding: var(--space-2) 0; }
 .shortcuts h3 { margin-bottom: 6px; color: var(--text-tertiary); font-size: 12px; font-weight: 500; letter-spacing: 0; }
@@ -6553,4 +6559,9 @@ button.live-address:hover { background: var(--signal-subtle); }
 .palette-results-list.projects-first { display: flex; flex-direction: column; }
 .projects-first .palette-group.actions { order: 1; }
 .projects-first .palette-hints { order: 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
 .stack-more { color: var(--text-tertiary); font: normal 400 11px var(--font-mono); }
+.sidebar .project-section .nav-heading { padding-top: 14px; }

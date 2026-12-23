@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 /// <reference types="vitest/config" />
 import react from "@vitejs/plugin-react";
+import { version } from "./package.json";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
@@ -8,6 +9,10 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [react()],
+  define: {
+    __APP_VERSION__: JSON.stringify(version),
+    __BUILD_DATE__: JSON.stringify(new Date().toISOString()),
+  },
 
   // Los tests de componentes necesitan un DOM; los de lógica pura no, pero
   // jsdom es barato y así no hay que mantener dos configuraciones.

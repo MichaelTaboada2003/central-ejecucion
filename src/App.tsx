@@ -5,7 +5,7 @@ import {
   Settings2,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
 
 import { projectKind, type StatusFilter } from './lib/projects'
@@ -18,22 +18,12 @@ import { useProjectDetail } from './hooks/useProjectDetail'
 import { useProjects } from './hooks/useProjects'
 import { useProjectSync } from './hooks/useProjectSync'
 import { useStable } from './hooks/useStable'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { GitHubLogo } from './components/GitHubLogo'
-import { LoadingScreen } from './components/Primitives'
+import { LoadingInline, LoadingScreen } from './components/Primitives'
 import { Toasts } from './components/Toasts'
 import { Dashboard } from './features/dashboard/Dashboard'
-import { EnvVaultView } from './features/env/EnvVaultView'
-import { GitHubHubView } from './features/github/GitHubHubView'
-import { CleanupModal } from './features/modals/CleanupModal'
-import { CloneModal } from './features/modals/CloneModal'
-import { DeleteProjectModal } from './features/modals/DeleteProjectModal'
 import { Palette } from './features/modals/Palette'
-import { RegisterModal } from './features/modals/RegisterModal'
-import { SafeOffloadModal } from './features/modals/SafeOffloadModal'
-import { SettingsModal } from './features/modals/SettingsModal'
-import { ShortcutsModal } from './features/modals/ShortcutsModal'
-import { PortRadarView } from './features/ports/PortRadarView'
-import { ProjectWorkspace } from './features/project/ProjectWorkspace'
 import { Sidebar, type ViewMode } from './features/shell/Sidebar'
 import type {
   GitHubRepo,
@@ -44,6 +34,32 @@ import './App.css'
 
 type Modal = 'register' | 'settings' | 'palette' | 'shortcuts' | null
 
+// El arranque solo necesita el panel. El resto se carga en cuanto la ventana
+// está pintada y ociosa, así que al pulsar ya está listo.
+const views = {
+  workspace: () => import('./features/project/ProjectWorkspace'),
+  ports: () => import('./features/ports/PortRadarView'),
+  github: () => import('./features/github/GitHubHubView'),
+  vault: () => import('./features/env/EnvVaultView'),
+  register: () => import('./features/modals/RegisterModal'),
+  settings: () => import('./features/modals/SettingsModal'),
+  shortcuts: () => import('./features/modals/ShortcutsModal'),
+  clone: () => import('./features/modals/CloneModal'),
+  cleanup: () => import('./features/modals/CleanupModal'),
+  remove: () => import('./features/modals/DeleteProjectModal'),
+  offload: () => import('./features/modals/SafeOffloadModal'),
+}
+const ProjectWorkspace = lazy(() => views.workspace().then(module => ({ default: module.ProjectWorkspace })))
+const PortRadarView = lazy(() => views.ports().then(module => ({ default: module.PortRadarView })))
+const GitHubHubView = lazy(() => views.github().then(module => ({ default: module.GitHubHubView })))
+const EnvVaultView = lazy(() => views.vault().then(module => ({ default: module.EnvVaultView })))
+const RegisterModal = lazy(() => views.register().then(module => ({ default: module.RegisterModal })))
+const SettingsModal = lazy(() => views.settings().then(module => ({ default: module.SettingsModal })))
+const ShortcutsModal = lazy(() => views.shortcuts().then(module => ({ default: module.ShortcutsModal })))
+const CloneModal = lazy(() => views.clone().then(module => ({ default: module.CloneModal })))
+const CleanupModal = lazy(() => views.cleanup().then(module => ({ default: module.CleanupModal })))
+const DeleteProjectModal = lazy(() => views.remove().then(module => ({ default: module.DeleteProjectModal })))
+const SafeOffloadModal = lazy(() => views.offload().then(module => ({ default: module.SafeOffloadModal })))
 
 export default function App() {
   // Estado de la interfaz. Todo lo que es datos vive en su propio hook.
@@ -110,6 +126,12 @@ export default function App() {
     void api.getLastSession().then(setLastSession).catch(() => {})
     void api.getDefaultCloneDir().then(dir => setDefaultCloneDir(dir)).catch(() => {})
   }, [loadProjects])
+
+  useEffect(() => {
+    if (loading) return
+    const timer = window.setTimeout(() => Object.values(views).forEach(load => void load().catch(() => {})), 400)
+    return () => window.clearTimeout(timer)
+  }, [loading])
 
   // Estables a propósito: son props de la barra lateral memoizada.
   const navigate = useCallback((view: ViewMode) => {
@@ -580,6 +602,8 @@ export default function App() {
         </header>
 
         <div className="content">
+          <ErrorBoundary resetKey={`${viewMode}:${selectedId}`}>
+          <Suspense fallback={<LoadingInline />}>
           {loading ? (
             <LoadingScreen />
           ) : activeDetail ? (
@@ -668,11 +692,14 @@ export default function App() {
               onStopAll={() => void handleStopAll()}
             />
           )}
+          </Suspense>
+          </ErrorBoundary>
         </div>
       </section>
 
       <Toasts notices={notices} onDismiss={dismiss} />
 
+      <Suspense fallback={null}>
       {offloadCandidate && (
         <SafeOffloadModal
           candidate={offloadCandidate}
@@ -785,6 +812,7 @@ export default function App() {
       )}
 
       {modal === 'shortcuts' && <ShortcutsModal onClose={() => setModal(null)} />}
+      </Suspense>
     </main>
   )
 }

@@ -13,8 +13,12 @@ import {
 import { memo, useState } from 'react'
 import { GitHubLogo } from '../../components/GitHubLogo'
 import { StatusDot } from '../../components/Status'
+import { formatDate } from '../../lib/format'
 import type { ProjectGroups } from '../../lib/projects'
 import type { Project } from '../../types'
+
+/** El número de versión no cambia en cada compilación: la fecha dice cuál es. */
+const BUILD_DAY = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short' }).format(new Date(__BUILD_DATE__))
 
 export type ViewMode = 'local' | 'github' | 'vault' | 'ports'
 
@@ -216,7 +220,9 @@ export const Sidebar = memo(function Sidebar({
       <div className="sidebar-footer">
         <button className="nav-item" onClick={onSettings}>
           <Settings2 size={16} /> Ajustes
-          <span className="nav-version">v0.1.0</span>
+          <span className="nav-version" title={`Compilada el ${formatDate(__BUILD_DATE__)}`}>
+            v{__APP_VERSION__} · {BUILD_DAY}
+          </span>
         </button>
       </div>
     </aside>
