@@ -5,7 +5,7 @@ import { openUrl } from '../../lib/openUrl'
 import { formatBytes, getStackClass } from '../../lib/format'
 import { METRICS_HISTORY, useProjectMetrics } from '../../lib/metricsStore'
 import { kindMeta } from '../../lib/kindMeta'
-import { EXTERNAL_HINT, projectKind, sortProjects, type ProjectSort, type SortKey, type StatusFilter } from '../../lib/projects'
+import { projectKind, sortProjects, type ProjectSort, type SortKey, type StatusFilter } from '../../lib/projects'
 import { shortPath } from '../../lib/stack'
 import { ProjectAvatar } from '../../components/ProjectAvatar'
 import { statusLabels } from '../../lib/labels'
@@ -92,9 +92,9 @@ function LiveTile({
       <button
         type="button"
         className="live-stop"
-        title={project.external ? EXTERNAL_HINT : `Detener ${project.name}`}
+        title={`Detener ${project.name}`}
         aria-label={`Detener ${project.name}`}
-        disabled={stopping || project.external}
+        disabled={stopping}
         onClick={e => onStop(project, e)}
       >
         <CircleStop size={15} />
@@ -181,7 +181,7 @@ const ProjectRow = memo(function ProjectRow({
         if (sibling instanceof HTMLElement && sibling.tabIndex === 0) sibling.focus()
         else if (e.key === 'Enter' || e.key === ' ') onSelect(project.id)
         else if (e.key.toLowerCase() === 'p') onTogglePin(project)
-        else if (e.key.toLowerCase() === 's' && !working && isRunning && !project.external) onQuickStop(project)
+        else if (e.key.toLowerCase() === 's' && !working && isRunning) onQuickStop(project)
         else if (e.key.toLowerCase() === 's' && !working && startable && !isRunning) onQuickRun(project)
         else return
         e.preventDefault()
@@ -249,8 +249,8 @@ const ProjectRow = memo(function ProjectRow({
         {isRunning ? (
           <button
             className="danger-outline quick-run"
-            title={project.external ? EXTERNAL_HINT : 'Detener servidor'}
-            disabled={working || project.external}
+            title="Detener servidor"
+            disabled={working}
             onClick={e => onQuickStop(project, e)}
           >
             <CircleStop size={13} />

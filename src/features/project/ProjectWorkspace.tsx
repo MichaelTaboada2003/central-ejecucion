@@ -6,7 +6,7 @@ import { copyText } from '../../lib/clipboard'
 import { shortPath } from '../../lib/stack'
 import { ProjectAvatar } from '../../components/ProjectAvatar'
 import { kindMeta } from '../../lib/kindMeta'
-import { EXTERNAL_HINT, projectKind } from '../../lib/projects'
+import { projectKind } from '../../lib/projects'
 import type { Tab } from '../../hooks/useProjectDetail'
 import { clearProjectLogs, useProjectLogs } from '../../lib/logStore'
 import type { DiskReport, GitHubRepo, Project, ProjectDetail } from '../../types'
@@ -287,11 +287,12 @@ export function ProjectWorkspace({
         <div className="run-actions">
           {isRunning ? (
             <>
-              <button className="danger-outline" disabled={!!busy || project.external} onClick={onStop} title={project.external ? EXTERNAL_HINT : undefined}>
+              <button className="danger-outline" disabled={!!busy} onClick={onStop}>
                 <CircleStop size={16} /> Detener
               </button>
-              {kind === 'service' && (
-                <button className="primary" disabled={!!busy || project.external} onClick={onRestart} title={project.external ? EXTERNAL_HINT : undefined}>
+              {/* Sin comando de arranque se podría cerrar, pero no volver a abrir. */}
+              {kind === 'service' && scan.devCommand && (
+                <button className="primary" disabled={!!busy} onClick={onRestart}>
                   <RotateCcw size={16} className={busy === 'restart' ? 'spin' : ''} /> Reiniciar
                 </button>
               )}
@@ -358,7 +359,7 @@ export function ProjectWorkspace({
         {isRunning && project.external && (
           <>
             <span className="divider" />
-            <span title={EXTERNAL_HINT}>Iniciado fuera del panel</span>
+            <span title="Lo arrancó otro programa. Su salida se ve allí, no en esta ventana.">Iniciado fuera del panel</span>
           </>
         )}
         <span className="divider" />

@@ -6565,3 +6565,8 @@ button.live-address:hover { background: var(--signal-subtle); }
 }
 .stack-more { color: var(--text-tertiary); font: normal 400 11px var(--font-mono); }
 .sidebar .project-section .nav-heading { padding-top: 14px; }
+
+.external-servers { margin: 14px 0; padding: 4px 14px; list-style: none; color: var(--text-secondary); font: 12px var(--font-mono); border: 1px solid var(--border-muted); border-radius: var(--radius-md); }
+.external-servers li { padding: 8px 0; }
+.external-servers li + li { border-top: 1px solid var(--border-subtle); }
+.external-servers strong { color: var(--text-primary); }

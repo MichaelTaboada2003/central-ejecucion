@@ -28,7 +28,7 @@ export interface Project {
   lastError: string | null
   isPinned?: boolean
   isArchived?: boolean
-  /** En marcha, pero arrancado por otro programa: el panel no puede detenerlo. */
+  /** En marcha, pero arrancado por otro programa: cerrarlo pide confirmación. */
   external?: boolean
   /** Cómo trata el panel al proyecto. Se deduce del contenido de la carpeta en
    *  cada escaneo; no se puede forzar a mano. */
@@ -148,6 +148,12 @@ export interface PortInfo {
 }
 
 /** Un puerto TCP en escucha en la máquina, cruzado con el registro. */
+export interface ExternalServer {
+  port: number
+  pid: number
+  command: string
+}
+
 export interface ListeningPort {
   port: number
   pid: number

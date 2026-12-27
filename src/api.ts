@@ -21,6 +21,7 @@ import type {
   GitHubAccountStatus,
   GitHubRepo,
   IdeSettings,
+  ExternalServer,
   ListeningPort,
   LogEntry,
   PortInfo,
@@ -954,14 +955,21 @@ export const api = {
     }
   },
 
-  stopProject: async (projectId: string): Promise<void> => {
-    if (isTauri) return invoke<void>('stop_project', { projectId })
+  listExternalServers: async (projectId: string): Promise<ExternalServer[]> => {
+    if (isTauri) return invoke<ExternalServer[]>('list_external_servers', { projectId })
+    const proj = memoryProjects.find(p => p.id === projectId)
+    return proj?.port ? [{ port: proj.port, pid: 4242, command: 'node' }] : []
+  },
+
+  /** `includeExternal` confirma que se puede cerrar lo que no lanzó el panel. */
+  stopProject: async (projectId: string, includeExternal = false): Promise<void> => {
+    if (isTauri) return invoke<void>('stop_project', { projectId, includeExternal })
     const proj = memoryProjects.find(p => p.id === projectId)
     if (proj) proj.status = 'stopped'
   },
 
-  restartProject: async (projectId: string): Promise<ProcessInfo> => {
-    if (isTauri) return invoke<ProcessInfo>('restart_project', { projectId })
+  restartProject: async (projectId: string, includeExternal = false): Promise<ProcessInfo> => {
+    if (isTauri) return invoke<ProcessInfo>('restart_project', { projectId, includeExternal })
     const proj = memoryProjects.find(p => p.id === projectId)
     if (proj) proj.status = 'running'
     return {

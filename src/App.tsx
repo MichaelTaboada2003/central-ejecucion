@@ -47,6 +47,7 @@ const views = {
   clone: () => import('./features/modals/CloneModal'),
   cleanup: () => import('./features/modals/CleanupModal'),
   remove: () => import('./features/modals/DeleteProjectModal'),
+  stopExternal: () => import('./features/modals/StopExternalModal'),
   offload: () => import('./features/modals/SafeOffloadModal'),
 }
 const ProjectWorkspace = lazy(() => views.workspace().then(module => ({ default: module.ProjectWorkspace })))
@@ -58,6 +59,7 @@ const SettingsModal = lazy(() => views.settings().then(module => ({ default: mod
 const ShortcutsModal = lazy(() => views.shortcuts().then(module => ({ default: module.ShortcutsModal })))
 const CloneModal = lazy(() => views.clone().then(module => ({ default: module.CloneModal })))
 const CleanupModal = lazy(() => views.cleanup().then(module => ({ default: module.CleanupModal })))
+const StopExternalModal = lazy(() => views.stopExternal().then(module => ({ default: module.StopExternalModal })))
 const DeleteProjectModal = lazy(() => views.remove().then(module => ({ default: module.DeleteProjectModal })))
 const SafeOffloadModal = lazy(() => views.offload().then(module => ({ default: module.SafeOffloadModal })))
 
@@ -73,6 +75,7 @@ export default function App() {
   const [offloadCandidate, setOffloadCandidate] = useState<Project | null>(null)
   const [cloneCandidate, setCloneCandidate] = useState<GitHubRepo | null>(null)
   const [deleteCandidate, setDeleteCandidate] = useState<Project | null>(null)
+  const [externalStop, setExternalStop] = useState<{ project: Project; restart: boolean } | null>(null)
   const [defaultCloneDir, setDefaultCloneDir] = useState<string>('')
   const searchRef = useRef<HTMLInputElement>(null)
 
@@ -116,6 +119,10 @@ export default function App() {
   useTauriEvent<string>('tray://open-project', projectId => {
     setModal(null)
     openProject(projectId)
+  })
+  useTauriEvent<string>('tray://confirm-stop', projectId => {
+    const project = projects.find(candidate => candidate.id === projectId)
+    if (project) setExternalStop({ project, restart: false })
   })
   useTauriEvent<string>('tray://error', reportError)
   const github = useGitHub()
@@ -233,17 +240,27 @@ export default function App() {
 
   const handleQuickStop = useStable((project: Project, e?: React.MouseEvent) => {
     e?.stopPropagation()
+    if (project.external) return setExternalStop({ project, restart: false })
     return action(`stop:quick:${project.id}`, async () => {
       await api.stopProject(project.id)
       notify(`Detenido ${project.name}`)
     })
   })
 
+  const confirmExternalStop = async ({ project, restart }: { project: Project; restart: boolean }) => {
+    await action(`external:${project.id}`, async () => {
+      if (restart) await api.restartProject(project.id, true)
+      else await api.stopProject(project.id, true)
+      notify(restart ? `Reiniciado ${project.name}` : `Detenido ${project.name}`)
+    })
+    setExternalStop(null)
+  }
+
   const handleStopAll = () =>
     action('stop-all', async () => {
       // Lo que arrancó otro programa no es del panel: ni lo intenta.
       const running = projects.filter(project => project.status === 'running' && !project.external)
-      if (!running.length) return notify('Lo que está en marcha se arrancó fuera del panel: ciérralo donde lo iniciaste.', 'info')
+      if (!running.length) return notify('Lo que está en marcha se inició fuera del panel: deténlo uno a uno para confirmarlo.', 'info')
       const results = await Promise.allSettled(running.map(project => api.stopProject(project.id)))
       const failed = running.filter((_, index) => results[index].status === 'rejected')
       const stopped = running.length - failed.length
@@ -618,8 +635,16 @@ export default function App() {
               busy={busy}
               onBack={() => setSelectedId(null)}
               onRun={handleRun}
-              onStop={() => action('stop', () => api.stopProject(activeDetail.project.id))}
-              onRestart={() => action('restart', () => api.restartProject(activeDetail.project.id))}
+              onStop={() => {
+                const { project } = activeDetail
+                if (project.external) setExternalStop({ project, restart: false })
+                else void action('stop', () => api.stopProject(project.id))
+              }}
+              onRestart={() => {
+                const { project } = activeDetail
+                if (project.external) setExternalStop({ project, restart: true })
+                else void action('restart', () => api.restartProject(project.id))
+              }}
               onRefresh={handleRefresh}
               onDisk={handleDisk}
               onPreviewCleanup={previewCleanup}
@@ -708,6 +733,15 @@ export default function App() {
           onClose={() => setOffloadCandidate(null)}
           onConfirm={performSafeOffload}
           busy={busy === `offload:${offloadCandidate.id}`}
+        />
+      )}
+
+      {externalStop && (
+        <StopExternalModal
+          {...externalStop}
+          onClose={() => setExternalStop(null)}
+          onConfirm={() => void confirmExternalStop(externalStop)}
+          busy={busy === `external:${externalStop.project.id}`}
         />
       )}
 
