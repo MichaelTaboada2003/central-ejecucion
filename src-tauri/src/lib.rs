@@ -11,6 +11,7 @@ pub mod monitor;
 pub mod native;
 pub mod probe;
 pub mod process;
+pub mod python_server;
 pub mod scanner;
 pub mod storage;
 pub mod tray;

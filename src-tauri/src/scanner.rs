@@ -1,4 +1,5 @@
 use crate::domain::{CommandSpec, DeclaredDependency, DetectedScript, ProjectScan, ProjectKind};
+use crate::python_server::{self, Launcher};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -225,19 +226,11 @@ pub fn scan_project(path: &Path) -> Result<ProjectScan, String> {
             if scan.dev_command.is_none() { scan.dev_command = Some("python manage.py runserver".into()); }
             if scan.test_command.is_none() { scan.test_command = Some("python manage.py test".into()); }
             if scan.port.is_none() { scan.port = Some(8000); }
-        } else if frameworks.contains("Streamlit") {
-            let target = if path.join("app.py").is_file() { "app.py" } else { "main.py" };
-            scan.scripts.push(DetectedScript { name: "dev".into(), command: format!("streamlit run {target}"), source: "Streamlit".into() });
-            if scan.dev_command.is_none() { scan.dev_command = Some(format!("streamlit run {target}")); }
-            if scan.port.is_none() { scan.port = Some(8501); }
-        } else if frameworks.contains("FastAPI") {
-            scan.scripts.push(DetectedScript { name: "dev".into(), command: "uvicorn app:app --reload".into(), source: "FastAPI".into() });
-            if scan.dev_command.is_none() { scan.dev_command = Some("uvicorn app:app --reload".into()); }
-            if scan.port.is_none() { scan.port = Some(8000); }
-        } else if frameworks.contains("Flask") {
-            scan.scripts.push(DetectedScript { name: "dev".into(), command: "flask run".into(), source: "Flask".into() });
-            if scan.dev_command.is_none() { scan.dev_command = Some("flask run".into()); }
-            if scan.port.is_none() { scan.port = Some(5000); }
+        } else if let Some(server) = python_server::detect(path, &frameworks) {
+            let command = server.display(uv_lock.is_file());
+            scan.scripts.push(DetectedScript { name: "dev".into(), command: command.clone(), source: server.source.clone() });
+            if scan.dev_command.is_none() { scan.dev_command = Some(command); }
+            if scan.port.is_none() { scan.port = Some(server.port); }
         } else if let Some(entrypoint) = python_entrypoint(path) {
             // Un script suelto tambien es un proyecto ejecutable, pero NO es un
             // servidor: se registra como tarea con su propio nombre, no como
@@ -534,7 +527,13 @@ pub fn derive_project_kind(path: &Path, scan: &ProjectScan) -> ProjectKind {
 }
 
 pub fn is_port_in_use(port: u16) -> bool {
-    use std::net::{SocketAddr, TcpListener};
+    use std::net::{Ipv6Addr, SocketAddr, TcpListener};
+    // Vite y Astro escuchan solo en `[::1]`: mirando únicamente IPv4 su puerto
+    // parecía libre y el siguiente servidor acababa en otro sin que el panel lo
+    // supiera. Un equipo sin IPv6 da otro error, que no cuenta como ocupado.
+    if TcpListener::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port))).is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse) {
+        return true;
+    }
     if TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).is_err() {
         return true;
     }
@@ -553,40 +552,63 @@ pub fn find_next_available_port(start_port: u16) -> u16 {
     start_port
 }
 
-pub fn adapt_command_for_available_port(mut spec: CommandSpec, port: u16) -> CommandSpec {
-    let port_str = port.to_string();
-    spec.env.insert("PORT".into(), port_str.clone());
-    spec.env.insert("VITE_PORT".into(), port_str.clone());
-    spec.env.insert("NEXT_PUBLIC_PORT".into(), port_str.clone());
+/// Cómo pedirle otro puerto a un comando ya construido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PortRequest {
+    /// `--port N` (o la opción que toque) al final.
+    Flag(&'static str),
+    /// El número suelto al final, como en `manage.py runserver 8001`.
+    Positional,
+    /// El último argumento ya es el puerto: se sustituye.
+    ReplaceLast,
+    /// Solo las variables de entorno.
+    Environment,
+    /// No se toca nada: el servidor busca él mismo un puerto libre.
+    Untouched,
+}
 
-    if spec.program == "npm" {
-        spec.args.push("--".into());
-        spec.args.push("--port".into());
-        spec.args.push(port_str.clone());
-    } else if spec.program == "pnpm" || spec.program == "yarn" || spec.program == "bun" {
-        spec.args.push("--port".into());
-        spec.args.push(port_str.clone());
-    } else if spec.program == "streamlit" || spec.args.iter().any(|arg| arg == "streamlit") {
-        spec.args.push("--server.port".into());
-        spec.args.push(port_str.clone());
-        spec.env.insert("STREAMLIT_SERVER_PORT".into(), port_str.clone());
-    } else if spec.args.iter().any(|arg| arg == "uvicorn") {
-        spec.args.push("--port".into());
-        spec.args.push(port_str.clone());
-    } else if spec.args.iter().any(|arg| arg == "runserver") {
-        spec.args.push(port_str.clone());
-    } else if spec.program == "flask" {
-        spec.args.push("--port".into());
-        spec.args.push(port_str.clone());
-    } else if spec.program == "python3" && spec.args.iter().any(|arg| arg == "http.server") {
-        if let Some(last) = spec.args.last_mut() {
-            if last.parse::<u16>().is_ok() {
-                *last = port_str.clone();
-            }
-        }
+/// Lanzadores que reparten el trabajo entre otros comandos. Un `--port` al final
+/// no llega al servidor: `turbo run dev --port 3001` termina con error.
+const DELEGATING_RUNNERS: &[&str] = &["turbo", "nx", "lerna", "concurrently", "npm-run-all", "run-p", "run-s", "moon", "wireit"];
+
+/// Lo que hay escrito en `package.json`, no el `pnpm run dev` que lo lanza.
+fn node_script_body(root: &Path, name: &str) -> String {
+    read_json(&root.join("package.json"))
+        .ok()
+        .and_then(|package| package.get("scripts")?.get(name)?.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn port_request_for_node(script: &str) -> PortRequest {
+    let delegates = script
+        .split_whitespace()
+        .map(|word| word.rsplit('/').next().unwrap_or(word))
+        .any(|word| DELEGATING_RUNNERS.contains(&word));
+    if delegates { PortRequest::Untouched } else { PortRequest::Flag("--port") }
+}
+
+fn request_port(mut spec: CommandSpec, port: u16, how: PortRequest) -> CommandSpec {
+    if how == PortRequest::Untouched {
+        return spec;
     }
-
-    spec.display = std::iter::once(spec.program.clone()).chain(spec.args.iter().cloned()).collect::<Vec<_>>().join(" ");
+    let port = port.to_string();
+    for name in ["PORT", "VITE_PORT", "NEXT_PUBLIC_PORT"] {
+        spec.env.insert(name.into(), port.clone());
+    }
+    match how {
+        PortRequest::Flag(flag) => {
+            // npm se queda con las opciones que no vayan detrás de `--`.
+            if spec.program == "npm" { spec.args.push("--".into()); }
+            if flag == "--server.port" { spec.env.insert("STREAMLIT_SERVER_PORT".into(), port.clone()); }
+            spec.args.extend([flag.to_string(), port]);
+        }
+        PortRequest::Positional => spec.args.push(port),
+        PortRequest::ReplaceLast => {
+            if let Some(last) = spec.args.last_mut() { *last = port; }
+        }
+        PortRequest::Environment | PortRequest::Untouched => {}
+    }
+    spec.display = displayed(&spec);
     spec
 }
 
@@ -892,9 +914,29 @@ fn python_entrypoint(root: &Path) -> Option<String> {
         .map(|name| (*name).to_string())
 }
 
+fn python_server(root: &Path, scan: &ProjectScan) -> Option<python_server::PythonServer> {
+    python_server::detect(root, &scan.frameworks.iter().cloned().collect())
+}
+
+/// Un comando de `[project.scripts]`: el instalado en el entorno del proyecto y,
+/// si no está, el gestor que sabe instalarlo.
+fn console_script_spec(root: &Path, scan: &ProjectScan, py_bin: &str, name: &str) -> CommandSpec {
+    let installed = Path::new(py_bin).with_file_name(name);
+    if py_bin != "python3" && installed.is_file() {
+        return spec(&installed.to_string_lossy(), &[]);
+    }
+    if root.join("uv.lock").is_file() {
+        return spec("uv", &["run", name]);
+    }
+    match scan.package_manager.as_deref() {
+        Some(manager @ ("uv" | "poetry" | "pipenv")) => spec(manager, &["run", name]),
+        _ => spec(name, &[]),
+    }
+}
+
 fn python_script_to_spec(root: &Path, scan: &ProjectScan, script_name: &str) -> Result<CommandSpec, String> {
     let py_bin = find_python_executable(root);
-    let is_uv = scan.package_manager.as_deref() == Some("uv") && py_bin == "python3";
+    let is_uv = (scan.package_manager.as_deref() == Some("uv") || root.join("uv.lock").is_file()) && py_bin == "python3";
     let mut command_spec = match script_name {
         "notebook" => {
             if is_uv {
@@ -904,34 +946,27 @@ fn python_script_to_spec(root: &Path, scan: &ProjectScan, script_name: &str) -> 
             }
         }
         "dev" => {
-            if scan.frameworks.iter().any(|f| f == "Django") {
+            if root.join("manage.py").is_file() {
                 if is_uv {
                     spec("uv", &["run", "python", "manage.py", "runserver"])
                 } else {
                     spec(&py_bin, &["manage.py", "runserver"])
                 }
-            } else if scan.frameworks.iter().any(|f| f == "Streamlit") {
-                let target = if root.join("app.py").is_file() { "app.py" } else { "main.py" };
-                let mut s = if is_uv {
-                    spec("uv", &["run", "streamlit", "run", target, "--server.headless=true", "--browser.gatherUsageStats=false"])
-                } else {
-                    spec(&py_bin, &["-m", "streamlit", "run", target, "--server.headless=true", "--browser.gatherUsageStats=false"])
+            } else if let Some(server) = python_server(root, scan) {
+                let mut built = match &server.launcher {
+                    Launcher::Module(args) if is_uv => spec_from("uv", std::iter::once("run").chain(args.iter().map(String::as_str))),
+                    Launcher::Module(args) => spec_from(&py_bin, std::iter::once("-m").chain(args.iter().map(String::as_str))),
+                    Launcher::File(file) if is_uv => spec("uv", &["run", "python", file]),
+                    Launcher::File(file) => spec(&py_bin, &[file]),
+                    Launcher::Console(name) => console_script_spec(root, scan, &py_bin, name),
                 };
-                s.env.insert("STREAMLIT_SERVER_HEADLESS".into(), "true".into());
-                s.env.insert("STREAMLIT_BROWSER_GATHER_USAGE_STATS".into(), "false".into());
-                s
-            } else if scan.frameworks.iter().any(|f| f == "FastAPI") {
-                if is_uv {
-                    spec("uv", &["run", "uvicorn", "app:app", "--reload"])
-                } else {
-                    spec(&py_bin, &["-m", "uvicorn", "app:app", "--reload"])
+                if server.port_flag == Some("--server.port") {
+                    built.args.extend(["--server.headless=true".to_string(), "--browser.gatherUsageStats=false".to_string()]);
+                    built.display = displayed(&built);
+                    built.env.insert("STREAMLIT_SERVER_HEADLESS".into(), "true".into());
+                    built.env.insert("STREAMLIT_BROWSER_GATHER_USAGE_STATS".into(), "false".into());
                 }
-            } else if scan.frameworks.iter().any(|f| f == "Flask") {
-                if is_uv {
-                    spec("uv", &["run", "flask", "run"])
-                } else {
-                    spec(&py_bin, &["-m", "flask", "run"])
-                }
+                built
             } else {
                 // `main.py` no siempre existe: hay proyectos que arrancan por
                 // `app.py`, y lanzar un fichero inexistente fallaba en el acto.
@@ -1013,32 +1048,30 @@ pub fn command_for_action_on_port(
     }
     .ok_or_else(|| format!("No se detectó un script ejecutable para «{action}»."))?;
     
-    let base_spec = if script.source == "moon.yml" || script.command.starts_with("moon ") {
+    let is_node_script = script.source == "package.json";
+    let (base_spec, port_request) = if script.source == "moon.yml" || script.command.starts_with("moon ") {
         let parts: Vec<&str> = script.command.split_whitespace().collect();
-        if parts.is_empty() {
-            spec("moon", &[&script.name])
-        } else {
-            spec(parts[0], &parts[1..])
-        }
+        let built = if parts.is_empty() { spec("moon", &[&script.name]) } else { spec(parts[0], &parts[1..]) };
+        (built, PortRequest::Untouched)
     } else if script.source == "Static Web" || script.command.starts_with("python3 -m http.server") {
         let port_str = desired_port.or(scan.port).unwrap_or(5500).to_string();
-        spec("python3", &["-m", "http.server", &port_str])
-    } else if scan.package_manager.as_deref() == Some("pnpm")
-        || scan.package_manager.as_deref() == Some("npm")
-        || scan.package_manager.as_deref() == Some("yarn")
-        || scan.package_manager.as_deref() == Some("bun")
-    {
-        script_to_spec(scan.package_manager.as_deref(), &script.name)?
+        (spec("python3", &["-m", "http.server", &port_str]), PortRequest::ReplaceLast)
+    } else if is_node_script {
+        (script_to_spec(scan.package_manager.as_deref(), &script.name)?, port_request_for_node(&node_script_body(root, &script.name)))
     } else {
-        python_script_to_spec(root, scan, &script.name)?
+        // Un repositorio con `package.json` y servidor Python tiene los dos
+        // tipos de script: decide de dónde salió este, no el gestor del repo.
+        let request = if root.join("manage.py").is_file() {
+            PortRequest::Positional
+        } else {
+            python_server(root, scan).and_then(|server| server.port_flag).map_or(PortRequest::Environment, PortRequest::Flag)
+        };
+        (python_script_to_spec(root, scan, &script.name)?, request)
     };
 
     if action == "dev" {
-        let target = desired_port.or_else(|| resolve_dev_port(scan));
-        if let Some(port) = target {
-            if Some(port) != scan.port {
-                return Ok(adapt_command_for_available_port(base_spec, port));
-            }
+        if let Some(port) = desired_port.or_else(|| resolve_dev_port(scan)).filter(|port| Some(*port) != scan.port) {
+            return Ok(request_port(base_spec, port, port_request));
         }
     }
     Ok(base_spec)
@@ -1085,9 +1118,22 @@ fn script_to_spec(manager: Option<&str>, script: &str) -> Result<CommandSpec, St
 }
 
 fn spec(program: &str, args: &[&str]) -> CommandSpec {
-    let args = args.iter().map(|value| (*value).to_string()).collect::<Vec<_>>();
-    let display = std::iter::once(program.to_string()).chain(args.iter().cloned()).collect::<Vec<_>>().join(" ");
-    CommandSpec { program: program.into(), args, env: std::collections::HashMap::new(), display }
+    spec_from(program, args.iter().copied())
+}
+
+fn spec_from<'a>(program: &str, args: impl Iterator<Item = &'a str>) -> CommandSpec {
+    let mut built = CommandSpec {
+        program: program.into(),
+        args: args.map(str::to_string).collect(),
+        env: std::collections::HashMap::new(),
+        display: String::new(),
+    };
+    built.display = displayed(&built);
+    built
+}
+
+fn displayed(spec: &CommandSpec) -> String {
+    std::iter::once(&spec.program).chain(&spec.args).cloned().collect::<Vec<_>>().join(" ")
 }
 
 fn detect_node_manager(path: &Path) -> Option<String> {
@@ -1546,6 +1592,45 @@ mod tests {
         assert!(command_for_action(Path::new("."), &scan, "anything", None).is_err());
     }
 
+    /// `turbo run dev --port 3001` termina con error: turbo no conoce la opción.
+    #[test]
+    fn does_not_pass_a_port_to_a_runner_that_delegates() {
+        let start = |script: &str| {
+            let directory = tempdir().expect("tempdir");
+            fs::write(directory.path().join("package.json"), format!(r#"{{"scripts":{{"dev":"{script}"}},"dependencies":{{"next":"15"}}}}"#)).expect("package");
+            fs::write(directory.path().join("pnpm-lock.yaml"), "").expect("lock");
+            let scan = scan_project(directory.path()).expect("scan");
+            command_for_action_on_port(directory.path(), &scan, "dev", None, Some(3111)).expect("command").display
+        };
+        assert_eq!(start("turbo run dev"), "pnpm run dev");
+        assert_eq!(start("next dev"), "pnpm run dev --port 3111");
+    }
+
+    #[test]
+    fn a_console_script_gets_its_own_port_and_binary() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("src/radar")).expect("src");
+        fs::create_dir_all(root.join(".venv/bin")).expect("venv");
+        fs::write(root.join("uv.lock"), "").expect("lock");
+        fs::write(root.join("pyproject.toml"), "[project]\nname=\"radar\"\ndependencies=[\"fastapi\"]\n[project.scripts]\nradar-web = \"radar.web:main\"\n").expect("pyproject");
+        fs::write(root.join("src/radar/web.py"), "DEFAULT_PORT = 8600\nparser.add_argument(\"--port\", default=DEFAULT_PORT)\n").expect("web");
+        let scan = scan_project(root).expect("scan");
+        assert_eq!((scan.dev_command.as_deref(), scan.port), (Some("uv run radar-web"), Some(8600)));
+        assert_eq!(scan.local_url.as_deref(), Some("http://localhost:8600"));
+        let start = |port| command_for_action_on_port(root, &scan, "dev", None, Some(port)).expect("command").display;
+        assert_eq!(start(8600), "uv run radar-web");
+        fs::write(root.join(".venv/bin/python"), "").expect("python");
+        fs::write(root.join(".venv/bin/radar-web"), "").expect("script");
+        assert!(start(8601).ends_with(".venv/bin/radar-web --port 8601"), "{}", start(8601));
+    }
+
+    #[test]
+    fn a_port_taken_only_on_ipv6_is_taken() {
+        let socket = std::net::TcpListener::bind("[::1]:0").expect("bind");
+        assert!(is_port_in_use(socket.local_addr().expect("addr").port()));
+    }
+
     #[test]
     fn rejects_non_directory_project_paths() {
         let directory = tempdir().expect("tempdir");
@@ -1576,7 +1661,7 @@ mod tests {
     #[test]
     fn adapts_command_when_port_is_shifted() {
         let base = spec("pnpm", &["run", "dev"]);
-        let adapted = adapt_command_for_available_port(base, 8001);
+        let adapted = request_port(base, 8001, PortRequest::Flag("--port"));
         assert_eq!(adapted.args, vec!["run", "dev", "--port", "8001"]);
         assert_eq!(adapted.env.get("PORT").map(String::as_str), Some("8001"));
         assert!(adapted.display.contains("8001"));
