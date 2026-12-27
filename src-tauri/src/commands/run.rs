@@ -1,48 +1,56 @@
 //! Ejecución de comandos del proyecto y apertura de herramientas externas.
 use crate::domain::{PortInfo, ProcessInfo, ProjectStatus, RunProjectRequest};
-use crate::probe::{invalidate_probe_cache, is_project_running};
-use crate::scanner;
+use crate::probe::{invalidate_probe_cache, LiveServer};
+use crate::process::Launch;
+use crate::{monitor, scanner};
 use crate::{ide, scanner::scan_project, trusted_project_root, AppState};
 
 #[tauri::command(async)]
 pub fn run_project(request: RunProjectRequest, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<ProcessInfo, String> {
+    if state.processes.get(&request.project_id).is_some() {
+        return Err("Este proyecto ya tiene un proceso en marcha. Deténlo o reinícialo.".into());
+    }
+    if request.action == "dev" {
+        if let (project, Some(server)) = monitor::live_project(&state, &request.project_id)? {
+            return Err(started_elsewhere(&project.name, &server));
+        }
+    }
+    launch(request, None, app, &state)
+}
+
+/// Lanza el comando. `preferred_port` es el que tenía antes de reiniciar.
+fn launch(request: RunProjectRequest, preferred_port: Option<u16>, app: tauri::AppHandle, state: &AppState) -> Result<ProcessInfo, String> {
     let mut project = state.with_storage(|db| db.get_project(&request.project_id))?;
     let root = trusted_project_root(&project)?;
     let scan = scan_project(&root)?;
+    // El proyecto pudo cambiar desde el último escaneo: lo que se guarda es lo
+    // que declara hoy, nunca el puerto alternativo de este arranque.
+    project.adopt_scan(&scan);
+    let _ = state.with_storage(|db| db.refresh_project_metadata(&project));
 
     // El puerto se resuelve una sola vez y se pasa explícitamente al constructor
-    // del comando. Antes se sobrescribía `scan.port` con el puerto libre antes de
-    // construir el comando, de modo que la comprobación interna ya lo veía libre
-    // y nunca añadía el `--port`: el servidor arrancaba en el puerto ocupado
-    // mientras el registro guardaba el nuevo.
-    let mut desired_port = None;
+    // del comando, para que ambos no puedan discrepar.
+    let mut port = None;
     if request.action == "dev" {
         if !scan.installed_dependencies && scan.declared_dependencies > 0 {
             return Err("Primero debes instalar las dependencias del proyecto antes de iniciar el servidor de desarrollo.".into());
         }
-        if let Some(port) = scan.port {
-            let resolved = scanner::resolve_dev_port(&scan).unwrap_or(port);
-            if resolved != port {
-                desired_port = Some(resolved);
-                project.port = Some(resolved);
-                project.local_url = Some(format!("http://localhost:{resolved}"));
-                let _ = state.with_storage(|db| db.refresh_project_metadata(&project));
-            }
-        }
+        port = preferred_port.filter(|port| scan.port.is_some() && !scanner::is_port_in_use(*port)).or_else(|| scanner::resolve_dev_port(&scan));
     }
 
-    let mut spec = scanner::command_for_action_on_port(&root, &scan, &request.action, request.script.as_deref(), desired_port)?;
+    let mut spec = scanner::command_for_action_on_port(&root, &scan, &request.action, request.script.as_deref(), port)?;
     // Las variables de la bóveda se inyectan DEBAJO de las que calcula el
-    // detector, no encima: `scan` resuelve `PORT` al primer puerto libre, y un
-    // `PORT=3000` guardado en la bóveda haría que el servidor intentase abrir
-    // el puerto ocupado mientras el registro anota el nuevo.
+    // detector, no encima: el puerto se resuelve al primero libre, y un
+    // `PORT=3000` guardado en la bóveda haría que el servidor intentase abrir el
+    // que está ocupado.
     let vault = state.with_storage(|db| db.list_env_vars_for_project(&request.project_id))?;
     if !vault.is_empty() {
         let mut merged = crate::env_vars::merge_for_process(&vault);
         merged.extend(std::mem::take(&mut spec.env));
         spec.env = merged;
     }
-    match state.processes.start(app, state.storage.clone(), project.clone(), request.action, spec) {
+    let launch = Launch { action: request.action, script: request.script, port, spec };
+    match state.processes.start(app, state.storage.clone(), project.clone(), launch) {
         Ok(process) => {
             invalidate_probe_cache();
             Ok(process)
@@ -54,6 +62,11 @@ pub fn run_project(request: RunProjectRequest, app: tauri::AppHandle, state: tau
     }
 }
 
+fn started_elsewhere(name: &str, server: &LiveServer) -> String {
+    let place = server.port.map(|port| format!(" en el puerto {port}")).unwrap_or_default();
+    format!("«{name}» ya está en marcha{place}, pero lo arrancó otro programa (PID {}). Ciérralo donde lo iniciaste para manejarlo desde aquí.", server.pid)
+}
+
 #[tauri::command(async)]
 pub fn stop_project(project_id: String, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
     let result = state.processes.stop(&app, &state.storage, &project_id);
@@ -63,25 +76,39 @@ pub fn stop_project(project_id: String, app: tauri::AppHandle, state: tauri::Sta
 
 #[tauri::command(async)]
 pub fn restart_project(project_id: String, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<ProcessInfo, String> {
-    let _ = state.processes.stop(&app, &state.storage, &project_id);
-    run_project(RunProjectRequest { project_id, action: "dev".into(), script: None }, app, state)
+    let (project, server) = monitor::live_project(&state, &project_id)?;
+    let Some(previous) = state.processes.relaunch(&project_id) else {
+        // Sin proceso propio no hay nada que detener. Antes se seguía adelante y
+        // quedaban dos copias del servidor, cada una en un puerto.
+        return match server {
+            Some(server) => Err(started_elsewhere(&project.name, &server)),
+            None => launch(RunProjectRequest { project_id, action: "dev".into(), script: None }, None, app, &state),
+        };
+    };
+    let port = server.and_then(|server| server.port);
+    state.processes.stop(&app, &state.storage, &project_id)?;
+    invalidate_probe_cache();
+    launch(RunProjectRequest { project_id, action: previous.action, script: previous.script }, port, app, &state)
 }
 
 #[tauri::command(async)]
 pub fn inspect_project_port(project_id: String, state: tauri::State<'_, AppState>) -> Result<Option<PortInfo>, String> {
-    let project = state.with_storage(|db| db.get_project(&project_id))?;
-    let Some(port) = project.port else { return Ok(None); };
-    let pid = is_project_running(&project);
-    Ok(Some(PortInfo { port, pid, listening: pid.is_some() }))
+    let (project, server) = monitor::live_project(&state, &project_id)?;
+    Ok(project.port.map(|port| PortInfo { port, pid: server.as_ref().map(|server| server.pid), listening: server.is_some() }))
 }
 
 #[tauri::command(async)]
 pub fn open_project_url(project_id: String, state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let project = state.with_storage(|db| db.get_project(&project_id))?;
-    if project.status != ProjectStatus::Running && is_project_running(&project).is_none() {
+    open_live_url(&project_id, &state)
+}
+
+/// Abre la dirección en la que el proyecto responde ahora, no la que se supuso.
+pub(crate) fn open_live_url(project_id: &str, state: &AppState) -> Result<(), String> {
+    let (project, server) = monitor::live_project(state, project_id)?;
+    if server.is_none() {
         return Err("El proyecto no está en ejecución. Inicia el proyecto antes de abrir su URL.".into());
     }
-    let url = project.local_url.ok_or_else(|| "No hay una URL local detectada. Declara un puerto en el script, por ejemplo --port 5173.".to_string())?;
+    let url = project.local_url.ok_or("El proceso está en marcha, pero todavía no escucha en ningún puerto. Revisa su salida en «Procesos y logs».")?;
     ide::open_url(&url)
 }
 
@@ -103,7 +130,7 @@ pub fn open_external_url(url: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn list_listening_ports(state: tauri::State<'_, AppState>) -> Result<Vec<crate::probe::ListeningPort>, String> {
     let projects = state.with_storage(|db| db.list_projects())?;
-    Ok(crate::probe::port_radar(&projects, &state.processes))
+    Ok(crate::probe::port_radar(&projects, &state.processes.roots()))
 }
 
 /// Servidores que estaban en marcha la última vez que se cerró la app.

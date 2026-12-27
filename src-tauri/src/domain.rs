@@ -25,6 +25,10 @@ pub struct Project {
     pub is_pinned: bool,
     #[serde(default)]
     pub is_archived: bool,
+    /// En marcha, pero arrancado por otro programa: el panel no lo detiene. No se
+    /// guarda, se deduce en cada sondeo.
+    #[serde(default)]
+    pub external: bool,
     /// Cómo se trata el proyecto. Se deduce del contenido de la carpeta en cada
     /// escaneo y NO se puede forzar a mano: la naturaleza decide qué acciones
     /// ofrece el panel, y permitir contradecir al detector deja estados
@@ -33,6 +37,21 @@ pub struct Project {
     /// el detector.
     #[serde(default)]
     pub kind: ProjectKind,
+}
+
+impl Project {
+    /// Adopta lo que dice un escaneo reciente de su carpeta.
+    pub fn adopt_scan(&mut self, scan: &ProjectScan) {
+        self.project_type = scan.project_type.clone();
+        self.kind = scan.kind;
+        self.frameworks = scan.frameworks.clone();
+        self.package_manager = scan.package_manager.clone();
+        self.dev_command = scan.dev_command.clone();
+        self.build_command = scan.build_command.clone();
+        self.test_command = scan.test_command.clone();
+        self.local_url = scan.local_url.clone();
+        self.port = scan.port;
+    }
 }
 
 /// Cómo debe tratarse un proyecto. El panel asumía que todo era un servidor de

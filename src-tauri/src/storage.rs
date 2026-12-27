@@ -612,7 +612,7 @@ fn map_project(row: &Row<'_>) -> rusqlite::Result<Project> {
         port: row.get("port")?, status: ProjectStatus::from_db(&row.get::<_, String>("status")?), last_used_at: row.get("last_used_at")?, disk_size_bytes: disk_size_bytes.max(0) as u64,
         tags: serde_json::from_str(&tags).unwrap_or_default(), created_at: row.get("created_at")?, last_error: row.get("last_error")?,
         is_pinned: is_pinned != 0,
-        is_archived: is_archived != 0,
+        is_archived: is_archived != 0, external: false,
         kind: row.get::<_, String>("kind").map(|value| ProjectKind::from_db(&value)).unwrap_or_default(),
     })
 }
@@ -714,7 +714,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".into(),
             last_error: None,
             is_pinned: false,
-            is_archived: false,
+            is_archived: false, external: false,
             kind: ProjectKind::Service,
         }
     }

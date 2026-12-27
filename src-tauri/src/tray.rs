@@ -1,7 +1,7 @@
 //! Icono en la barra de menús: ver, abrir, arrancar y detener sin la ventana.
 use crate::commands::run;
 use crate::domain::{Project, ProjectKind, ProjectStatus, RunProjectRequest};
-use crate::{ide, AppState};
+use crate::AppState;
 use std::sync::Mutex;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
@@ -141,10 +141,7 @@ fn handle(app: &AppHandle, id: &str) {
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         let outcome = match verb.as_str() {
-            "url" => state
-                .with_storage(|db| db.get_project(&project_id))
-                .and_then(|project| project.local_url.ok_or_else(|| "Este proyecto no tiene URL local.".to_string()))
-                .and_then(|url| ide::open_url(&url)),
+            "url" => run::open_live_url(&project_id, &state),
             "open" => {
                 show_window(&app);
                 app.emit("tray://open-project", &project_id).map_err(|error| error.to_string())

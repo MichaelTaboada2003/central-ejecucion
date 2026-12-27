@@ -10,7 +10,7 @@ use crate::domain::{
     LogEntry, ProcessInfo, Project, ProjectDetail, ProjectScan, ProjectStatus,
 };
 use crate::ide;
-use crate::probe::{detect_all_listening_ports, is_project_running, paths_overlap, process_cwds};
+use crate::probe::{apply_live_state, live_servers, LiveServer, ManagedRoot};
 use crate::process::enhanced_path;
 use crate::scanner::{self, canonical_project_path, command_for_action, scan_project};
 use crate::storage::Storage;
@@ -303,6 +303,23 @@ impl DevCommandCenterMcp {
         operation(&mut state)
     }
 
+    fn managed_roots(state: &McpState) -> Vec<ManagedRoot> {
+        state
+            .processes
+            .processes
+            .iter()
+            .map(|(id, process)| ManagedRoot { project_id: id.clone(), pid: process.info.pid, expected_port: None })
+            .collect()
+    }
+
+    /// El proyecto tal como está ahora mismo, con su servidor si lo hay.
+    fn live_project(state: &McpState, project: &mut Project) -> Option<LiveServer> {
+        let projects = state.storage.list_projects().ok()?;
+        let server = live_servers(&projects, &Self::managed_roots(state)).remove(&project.id);
+        apply_live_state(project, server.as_ref());
+        server
+    }
+
     fn project_and_scan<'a>(state: &'a mut McpState, project_id: &str) -> Result<(Project, PathBuf, ProjectScan), String> {
         let project = state.storage.get_project(project_id)?;
         let root = match trusted_project_root(&project) {
@@ -340,6 +357,7 @@ impl DevCommandCenterMcp {
             return Err("Este puente MCP ya administra un proceso para el proyecto solicitado.".into());
         }
         let (mut project, _, scan) = Self::project_and_scan(state, &request.project_id)?;
+        Self::live_project(state, &mut project);
         if project.status == ProjectStatus::Running {
             return Err("El proyecto figura en ejecución. Para evitar interferir con un proceso de la UI u otro agente, este MCP no iniciará un segundo proceso.".into());
         }
@@ -354,9 +372,6 @@ impl DevCommandCenterMcp {
             let resolved = scanner::resolve_dev_port(&scan).unwrap_or(port);
             if resolved != port {
                 desired_port = Some(resolved);
-                project.port = Some(resolved);
-                project.local_url = Some(format!("http://localhost:{resolved}"));
-                let _ = state.storage.refresh_project_metadata(&project);
             }
         }
         let root = std::path::Path::new(&project.canonical_path);
@@ -431,29 +446,9 @@ impl DevCommandCenterMcp {
         self.with_state(|state| {
             let mut projects = state.storage.list_projects()?;
             crate::storage::mark_unavailable_projects(&mut projects);
-            let listening_ports = detect_all_listening_ports();
-            let mut cwd_cache: HashMap<u32, Option<String>> = HashMap::new();
-
+            let servers = live_servers(&projects, &Self::managed_roots(state));
             for project in &mut projects {
-                if state.processes.processes.contains_key(&project.id) {
-                    project.status = ProjectStatus::Running;
-                    continue;
-                }
-                if let Some(port) = project.port {
-                    if let Some(listeners) = listening_ports.get(&port) {
-                        let canonical = Path::new(&project.canonical_path);
-                        for &(pid, _) in listeners {
-                            let cwd = cwd_cache.entry(pid).or_insert_with(|| process_cwds(&[pid]).remove(&pid));
-                            if let Some(cwd_str) = cwd {
-                                let cwd_path = Path::new(cwd_str);
-                                if paths_overlap(cwd_path, canonical) {
-                                    project.status = ProjectStatus::Running;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
+                apply_live_state(project, servers.get(&project.id));
             }
             as_json(projects)
         })
@@ -472,12 +467,10 @@ impl DevCommandCenterMcp {
                 project_type: scan.project_type, kind: scan.kind, frameworks: scan.frameworks, package_manager: scan.package_manager, dev_command: scan.dev_command, build_command: scan.build_command, test_command: scan.test_command,
                 local_url: scan.local_url, port: scan.port, status: ProjectStatus::Stopped, last_used_at: None, disk_size_bytes: report.total_bytes,
                 tags: request.tags.unwrap_or_default().into_iter().map(|tag| tag.trim().to_string()).filter(|tag| !tag.is_empty()).collect(), created_at: Utc::now().to_rfc3339(), last_error: None,
-                is_pinned: false, is_archived: false,
+                is_pinned: false, is_archived: false, external: false,
             };
-            if is_project_running(&project).is_some() {
-                project.status = ProjectStatus::Running;
-            }
             state.storage.insert_project(&project)?;
+            Self::live_project(state, &mut project);
             as_json(project)
         })
     }
@@ -503,21 +496,15 @@ impl DevCommandCenterMcp {
         self.with_state(|state| {
             let mut process = Self::sync_mcp_process(state, &request.project_id)?;
             let (mut project, _, scan) = Self::project_and_scan(state, &request.project_id)?;
-            if process.is_none() {
-                if let Some(pid) = is_project_running(&project) {
-                    project.status = ProjectStatus::Running;
-                    process = Some(ProcessInfo {
-                        project_id: project.id.clone(),
-                        pid,
-                        started_at: project.created_at.clone(),
-                        command: project.dev_command.clone().unwrap_or_else(|| {
-                            project.port.map(|p| format!("Servidor activo en puerto {p}")).unwrap_or_else(|| "Proceso activo".into())
-                        }),
-                    });
-                }
-            } else {
-                project.status = ProjectStatus::Running;
-            }
+            let server = Self::live_project(state, &mut project);
+            process = process.or_else(|| {
+                server.map(|server| ProcessInfo {
+                    project_id: project.id.clone(),
+                    pid: server.pid,
+                    started_at: crate::probe::process_started_at(server.pid).unwrap_or_else(|| project.created_at.clone()),
+                    command: "Started outside this MCP session".into(),
+                })
+            });
             let recent_commands = state.storage.recent_commands(&request.project_id)?;
             let detail = ProjectDetail { project, scan, process, recent_commands };
             as_json(detail)
@@ -1151,7 +1138,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".into(),
             last_error: None,
             is_pinned: false,
-            is_archived: false,
+            is_archived: false, external: false,
             kind: crate::domain::ProjectKind::Service,
         };
         storage.insert_project(&project).unwrap();

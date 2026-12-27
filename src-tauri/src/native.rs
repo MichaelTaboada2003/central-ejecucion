@@ -46,6 +46,8 @@ mod imp {
     const KIND_OFFSET: usize = 24 + 232;
     const LOCAL_PORT_OFFSET: usize = 24 + 240 + 4;
     const TCP_STATE_OFFSET: usize = 24 + 240 + 80;
+    /// `insi_vflag`: 1 si el socket atiende IPv4, 2 si atiende IPv6.
+    const IP_VERSION_OFFSET: usize = 24 + 240 + 24;
     const SOCKINFO_TCP: i32 = 2;
     const TCP_LISTEN: i32 = 1;
 
@@ -84,7 +86,7 @@ mod imp {
 
     /// Puertos TCP en escucha de un proceso. `descriptors` se reutiliza entre
     /// llamadas para no reservar memoria por proceso.
-    fn listening_ports_of(pid: u32, descriptors: &mut Vec<libc::proc_fdinfo>, ports: &mut Vec<u16>) {
+    fn listening_ports_of(pid: u32, descriptors: &mut Vec<libc::proc_fdinfo>, ports: &mut Vec<(u16, u8)>) {
         ports.clear();
         let entry = size_of::<libc::proc_fdinfo>();
         let needed = unsafe { libc::proc_pidinfo(pid as c_int, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
@@ -127,8 +129,13 @@ mod imp {
             }
             // El puerto viaja en orden de red dentro de un entero de 32 bits.
             let port = u16::from_be(read_i32(&info, LOCAL_PORT_OFFSET) as u16);
-            if port != 0 && !ports.contains(&port) {
-                ports.push(port);
+            let version = info[IP_VERSION_OFFSET];
+            if port == 0 {
+                continue;
+            }
+            match ports.iter_mut().find(|(known, _)| *known == port) {
+                Some((_, versions)) => *versions |= version,
+                None => ports.push((port, version)),
             }
         }
     }
@@ -143,9 +150,17 @@ mod imp {
                 continue;
             }
             let command = command_name(pid);
-            found.extend(ports.iter().map(|&port| Listener { port, pid, command: command.clone() }));
+            found.extend(ports.iter().map(|&(port, _)| Listener { port, pid, command: command.clone() }));
         }
         Some(found)
+    }
+
+    /// ¿El proceso escucha ese puerto solo por IPv6? Es lo que hacen Vite y Astro
+    /// con `localhost`, y permite que otro servidor ocupe el mismo número en IPv4.
+    pub fn listens_only_on_ipv6(pid: u32, port: u16) -> bool {
+        let mut ports = Vec::new();
+        listening_ports_of(pid, &mut Vec::new(), &mut ports);
+        ports.iter().any(|&(found, versions)| found == port && versions & 3 == 2)
     }
 
     /// Directorio de trabajo de un proceso.
@@ -216,13 +231,14 @@ mod imp {
     use super::{Listener, ProcessNode, Usage};
 
     pub fn listeners() -> Option<Vec<Listener>> { None }
+    pub fn listens_only_on_ipv6(_pid: u32, _port: u16) -> bool { false }
     pub fn cwd(_pid: u32) -> Option<String> { None }
     pub fn started_at(_pid: u32) -> Option<i64> { None }
     pub fn process_table() -> Vec<ProcessNode> { Vec::new() }
     pub fn usage(_pid: u32) -> Option<Usage> { None }
 }
 
-pub use imp::{cwd, listeners, process_table, started_at, usage};
+pub use imp::{cwd, listeners, listens_only_on_ipv6, process_table, started_at, usage};
 
 /// `root`, sus descendientes y los miembros del grupo que lidera. Un
 /// `npm run dev` reparte el trabajo entre nietos: medir solo al hijo directo
@@ -266,6 +282,16 @@ mod tests {
         drop(socket);
         let found = listeners().expect("macOS");
         assert!(!found.iter().any(|listener| listener.port == port && listener.pid == me));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn tells_ipv6_listeners_apart() {
+        let me = std::process::id();
+        let v6 = std::net::TcpListener::bind("[::1]:0").expect("bind");
+        let v4 = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        assert!(listens_only_on_ipv6(me, v6.local_addr().expect("addr").port()));
+        assert!(!listens_only_on_ipv6(me, v4.local_addr().expect("addr").port()));
     }
 
     #[cfg(target_os = "macos")]

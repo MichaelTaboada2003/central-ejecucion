@@ -2,11 +2,12 @@
 //!
 //! Sustituye al sondeo de la interfaz, que pedía la lista entera cada 6 s por si
 //! algo había cambiado. Aquí solo se emite un evento cuando cambia de verdad.
-use crate::domain::{Project, ProjectStatus};
+use crate::domain::Project;
 use crate::native::{self, ProcessNode, Usage};
-use crate::probe::{is_project_running, update_projects_status_batch};
+use crate::probe::{apply_live_state, live_servers, LiveServer};
 use crate::process::STATUS_EVENT;
-use crate::{storage, tray, AppState};
+use crate::scanner::scan_project;
+use crate::{storage, tray, trusted_project_root, AppState};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -66,10 +67,46 @@ impl Sampler {
 
 /// Lista de proyectos con su estado real, tal como la ve la interfaz.
 pub fn live_projects(state: &AppState) -> Result<Vec<Project>, String> {
+    Ok(live_state(state)?.0)
+}
+
+type LiveServers = HashMap<String, LiveServer>;
+
+fn live_state(state: &AppState) -> Result<(Vec<Project>, LiveServers), String> {
     let mut projects = state.with_storage(|db| db.list_projects())?;
     storage::mark_unavailable_projects(&mut projects);
-    update_projects_status_batch(&mut projects, &state.processes);
-    Ok(projects)
+    let servers = live_servers(&projects, &state.processes.roots());
+    for project in &mut projects {
+        apply_live_state(project, servers.get(&project.id));
+    }
+    Ok((projects, servers))
+}
+
+/// Un proyecto con su estado real. Se miran todos porque de quién es un servidor
+/// depende de los demás: en un monorepo es de la carpeta más profunda.
+pub fn live_project(state: &AppState, project_id: &str) -> Result<(Project, Option<LiveServer>), String> {
+    let projects = state.with_storage(|db| db.list_projects())?;
+    let mut servers = live_servers(&projects, &state.processes.roots());
+    let mut project = state.with_storage(|db| db.get_project(project_id))?;
+    let server = servers.remove(project_id);
+    apply_live_state(&mut project, server.as_ref());
+    Ok((project, server))
+}
+
+/// Pone al día lo que se guardó de cada proyecto con un escaneo de hoy. Comando,
+/// puerto y URL se quedaban como estaban el día del registro hasta que alguien
+/// pulsaba «Actualizar».
+fn refresh_stored_scans(state: &AppState) {
+    let Ok(projects) = state.with_storage(|db| db.list_projects()) else { return };
+    for mut project in projects {
+        let Ok(root) = trusted_project_root(&project) else { continue };
+        let Ok(scan) = scan_project(&root) else { continue };
+        let stored = (project.dev_command.clone(), project.port, project.local_url.clone(), project.kind);
+        project.adopt_scan(&scan);
+        if stored != (project.dev_command.clone(), project.port, project.local_url.clone(), project.kind) {
+            let _ = state.with_storage(|db| db.refresh_project_metadata(&project));
+        }
+    }
 }
 
 fn window_in_view(app: &AppHandle) -> bool {
@@ -79,16 +116,25 @@ fn window_in_view(app: &AppHandle) -> bool {
 }
 
 pub fn spawn(app: AppHandle) {
+    // En su propio hilo: tras una actualización macOS vuelve a pedir permiso para
+    // leer el Escritorio y la lectura se queda esperando a que alguien conteste.
+    let scanner = app.clone();
+    std::thread::spawn(move || {
+        refresh_stored_scans(&scanner.state::<AppState>());
+        let _ = scanner.emit(STATUS_EVENT, "sync");
+    });
     std::thread::spawn(move || {
         let mut sampler = Sampler::default();
-        let mut last_status: Vec<(String, &'static str)> = Vec::new();
+        // Estado y puerto: el servidor tarda en abrir el suyo, y la interfaz tiene
+        // que enterarse de cuál es cuando lo haga.
+        let mut last_status: Vec<(String, &'static str, Option<u16>)> = Vec::new();
         let mut had_metrics = false;
         loop {
             let in_view = window_in_view(&app);
             let state = app.state::<AppState>();
-            if let Ok(projects) = live_projects(&state) {
-                let mut status: Vec<(String, &'static str)> =
-                    projects.iter().map(|project| (project.id.clone(), project.status.as_str())).collect();
+            if let Ok((projects, servers)) = live_state(&state) {
+                let mut status: Vec<_> =
+                    projects.iter().map(|project| (project.id.clone(), project.status.as_str(), project.port)).collect();
                 status.sort_unstable();
                 if status != last_status {
                     // La primera vuelta solo toma nota: la interfaz ya carga la lista.
@@ -100,14 +146,7 @@ pub fn spawn(app: AppHandle) {
                 tray::refresh(&app, &projects);
 
                 if in_view {
-                    let roots: Vec<(String, u32)> = projects
-                        .iter()
-                        .filter(|project| project.status == ProjectStatus::Running)
-                        .filter_map(|project| {
-                            let pid = state.processes.get(&project.id).map(|info| info.pid).or_else(|| is_project_running(project))?;
-                            Some((project.id.clone(), pid))
-                        })
-                        .collect();
+                    let roots: Vec<(String, u32)> = servers.iter().map(|(id, server)| (id.clone(), server.pid)).collect();
                     if !roots.is_empty() || had_metrics {
                         had_metrics = !roots.is_empty();
                         let table = if had_metrics { native::process_table() } else { Vec::new() };

@@ -2,9 +2,8 @@
 //!
 //! El estado guardado en SQLite sobrevive a un cierre abrupto, así que la única
 //! fuente fiable es quién escucha el puerto y desde qué directorio.
-use crate::domain::{Project, ProjectStatus};
-use crate::native;
-use crate::process::ProcessManager;
+use crate::domain::{Project, ProjectKind, ProjectStatus};
+use crate::native::{self, ProcessNode};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
@@ -220,8 +219,12 @@ pub struct ListeningPort {
 }
 
 /// Mapa completo de puertos en escucha cruzado con el registro de proyectos.
-pub fn port_radar(projects: &[Project], process_manager: &ProcessManager) -> Vec<ListeningPort> {
+pub fn port_radar(projects: &[Project], managed: &[ManagedRoot]) -> Vec<ListeningPort> {
     let ports_map = listening_ports();
+    let table = if managed.is_empty() { Vec::new() } else { native::process_table() };
+    // Solo los procesos del panel: el mismo proyecto puede tener además un
+    // servidor arrancado desde una terminal, y «Detener» no le afecta.
+    let managed_pids: Vec<u32> = managed.iter().flat_map(|root| native::process_tree(root.pid, &table)).collect();
     let mut pids: Vec<u32> = ports_map.values().flatten().map(|(pid, _)| *pid).collect();
     pids.sort_unstable();
     pids.dedup();
@@ -237,15 +240,8 @@ pub fn port_radar(projects: &[Project], process_manager: &ProcessManager) -> Vec
             }
             seen.push(*pid);
             let cwd = cwds.get(pid).cloned();
-            // Gana la carpeta más profunda: en un monorepo registrado junto a
-            // una de sus apps, el servidor es de la app, no de la raíz.
-            let owner = cwd.as_deref().and_then(|cwd| {
-                projects
-                    .iter()
-                    .filter(|project| paths_overlap(Path::new(cwd), Path::new(&project.canonical_path)))
-                    .max_by_key(|project| project.canonical_path.len())
-            });
-            let managed = owner.is_some_and(|project| process_manager.get(&project.id).is_some());
+            let owner = cwd.as_deref().and_then(|cwd| owner_of(projects, Path::new(cwd)));
+            let managed = owner.is_some() && managed_pids.contains(pid);
             let blocked_projects = projects
                 .iter()
                 .filter(|project| project.port == Some(port) && !project.is_archived)
@@ -271,6 +267,89 @@ pub fn port_radar(projects: &[Project], process_manager: &ProcessManager) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn project(id: &str, path: &str, port: Option<u16>) -> Project {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "path": path, "canonicalPath": path, "projectType": "x", "frameworks": [],
+            "packageManager": null, "devCommand": null, "buildCommand": null, "testCommand": null,
+            "localUrl": port.map(|port| format!("http://localhost:{port}")), "port": port, "status": "stopped",
+            "lastUsedAt": null, "diskSizeBytes": 0, "tags": [], "createdAt": "", "lastError": null, "kind": "service"
+        }))
+        .expect("project")
+    }
+
+    fn resolve(projects: &[Project], managed: &[ManagedRoot], open: &[(u16, u32, &str, &str)], table: &[ProcessNode]) -> HashMap<String, LiveServer> {
+        let mut ports = PortMap::new();
+        let mut cwds = HashMap::new();
+        for (port, pid, command, cwd) in open {
+            ports.entry(*port).or_default().push((*pid, (*command).to_string()));
+            cwds.insert(*pid, (*cwd).to_string());
+        }
+        resolve_live_servers(projects, managed, &ports, table, &cwds)
+    }
+
+    const RADAR: &str = "/Users/ana/code/radar";
+
+    /// El servidor no está donde se supuso: vale el puerto en el que escucha.
+    #[test]
+    fn the_port_is_the_one_the_process_tree_listens_on() {
+        let node = |pid, parent| ProcessNode { pid, parent, group: 10 };
+        let managed = [ManagedRoot { project_id: "radar".into(), pid: 10, expected_port: Some(3000) }];
+        let table = [node(10, 1), node(11, 10)];
+        let projects = [project("radar", RADAR, Some(3000))];
+        let live = resolve(&projects, &managed, &[(3001, 11, "node", RADAR), (9229, 11, "node", RADAR), (60_000, 11, "node", RADAR)], &table);
+        assert_eq!(live["radar"], LiveServer { pid: 10, port: Some(3001), listener: Some(11), managed: true });
+        // Con el esperado abierto, gana aunque haya otros más bajos.
+        let live = resolve(&projects, &managed, &[(3000, 11, "node", RADAR), (2999, 11, "node", RADAR)], &table);
+        assert_eq!(live["radar"].port, Some(3000));
+    }
+
+    /// `uvicorn --reload` sobrevive a un módulo que no se puede importar.
+    #[test]
+    fn a_live_process_without_a_socket_has_no_address() {
+        let managed = [ManagedRoot { project_id: "radar".into(), pid: 10, expected_port: Some(8001) }];
+        let mut radar = project("radar", RADAR, Some(8001));
+        let live = resolve(std::slice::from_ref(&radar), &managed, &[], &[]);
+        apply_live_state(&mut radar, live.get("radar"));
+        assert_eq!((radar.status, radar.port, radar.local_url), (ProjectStatus::Running, None, None));
+    }
+
+    #[test]
+    fn finds_a_server_started_by_hand_on_another_port() {
+        let projects = [project("radar", RADAR, Some(8000))];
+        let live = resolve(&projects, &[], &[(8600, 7, "python3.12", RADAR), (54_000, 8, "node", RADAR), (7437, 9, "engram", RADAR)], &[]);
+        assert_eq!(live["radar"], LiveServer { pid: 7, port: Some(8600), listener: Some(7), managed: false });
+        assert!(resolve(&projects, &[], &[(7437, 9, "engram", RADAR)], &[]).is_empty());
+    }
+
+    /// Dos servidores con el mismo número, uno en IPv4 y otro en IPv6: con
+    /// `localhost` el navegador puede abrir el que no es.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_number_shared_by_two_servers_names_its_address() {
+        let v6 = std::net::TcpListener::bind("[::1]:0").expect("bind");
+        let port = v6.local_addr().expect("addr").port();
+        let mut other = Command::new("python3")
+            .args(["-c", &format!("import socket,time; s=socket.create_server(('127.0.0.1',{port})); print('ok',flush=True); time.sleep(20)")])
+            .current_dir("/")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("python3");
+        let mut ready = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(other.stdout.take().expect("stdout")), &mut ready).expect("ready");
+        invalidate_probe_cache();
+        let urls = (local_url(std::process::id(), port), local_url(other.id(), port));
+        let _ = other.kill();
+        let _ = other.wait();
+        assert_eq!(urls, (format!("http://[::1]:{port}"), format!("http://127.0.0.1:{port}")));
+    }
+
+    #[test]
+    fn a_nested_project_owns_its_server() {
+        let projects = [project("mono", "/Users/ana/code/mono", Some(3000)), project("web", "/Users/ana/code/mono/apps/web", Some(3000))];
+        let live = resolve(&projects, &[], &[(3000, 7, "node", "/Users/ana/code/mono/apps/web")], &[]);
+        assert_eq!(live.keys().collect::<Vec<_>>(), ["web"]);
+    }
 
     #[test]
     fn a_process_inside_the_project_belongs_to_it() {
@@ -301,67 +380,136 @@ mod tests {
     }
 }
 
-pub fn update_projects_status_batch(
-    projects: &mut [Project],
-    process_manager: &ProcessManager,
-) {
-    let mut pending = Vec::new();
-    for (index, project) in projects.iter_mut().enumerate() {
-        if process_manager.get(&project.id).is_some() {
-            project.status = ProjectStatus::Running;
-            continue;
-        }
-        // El estado «en ejecución» guardado en SQLite sobrevive a un cierre
-        // abrupto de la app o del servidor. Si aquí no hay proceso administrado,
-        // se parte de «detenido» y solo se vuelve a marcar en ejecución cuando el
-        // sondeo de puertos confirma un servidor propio del proyecto.
-        if matches!(project.status, ProjectStatus::Running | ProjectStatus::Starting) {
-            project.status = ProjectStatus::Stopped;
-        }
-        if project.port.is_some() {
-            pending.push(index);
-        }
-    }
-    if pending.is_empty() {
-        return;
+/// Un proceso que lanzó el panel, tal como lo ve el sondeo.
+#[derive(Debug, Clone)]
+pub struct ManagedRoot {
+    pub project_id: String,
+    pub pid: u32,
+    /// Puerto que se le pidió al arrancar.
+    pub expected_port: Option<u16>,
+}
+
+/// Lo que un proyecto tiene de verdad en marcha.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveServer {
+    pub pid: u32,
+    /// Puerto en el que escucha ahora. `None` si el proceso vive pero no atiende
+    /// ninguno: aún está arrancando, o el recargador sobrevivió a un fallo.
+    pub port: Option<u16>,
+    /// Proceso que tiene abierto ese puerto; con `pnpm run dev` es un nieto de `pid`.
+    pub listener: Option<u32>,
+    /// Lo lanzó el panel, así que el panel puede detenerlo.
+    pub managed: bool,
+}
+
+/// Puertos efímeros: canales internos de herramientas, no servidores que abrir.
+const FIRST_EPHEMERAL_PORT: u16 = 49_152;
+/// Depurador de Node.
+const INSPECTOR_PORT: u16 = 9_229;
+/// Programas con los que se ejecuta un servidor de desarrollo. Un proceso ajeno
+/// cualquiera con el proyecto como carpeta de trabajo no lo pone «en marcha».
+const DEV_RUNTIMES: &[&str] = &["node", "python", "bun", "deno", "ruby", "php", "java", "next-server", "uvicorn", "gunicorn", "hugo"];
+
+fn preferred_port(ports: &[u16], expected: Option<u16>) -> Option<u16> {
+    expected.filter(|port| ports.contains(port)).or_else(|| {
+        ports.iter().copied().filter(|port| *port != INSPECTOR_PORT).min_by_key(|port| (*port >= FIRST_EPHEMERAL_PORT, *port))
+    })
+}
+
+/// Qué está en marcha y dónde escucha. El puerto declarado es solo una pista: el
+/// servidor puede haber elegido otro, o el proyecto haberse arrancado a mano.
+pub fn live_servers(projects: &[Project], managed: &[ManagedRoot]) -> HashMap<String, LiveServer> {
+    let ports = listening_ports();
+    let table = if managed.is_empty() { Vec::new() } else { native::process_table() };
+    let mut pids: Vec<u32> = ports.values().flatten().map(|(pid, _)| *pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    resolve_live_servers(projects, managed, &ports, &table, &process_cwds(&pids))
+}
+
+fn resolve_live_servers(
+    projects: &[Project],
+    managed: &[ManagedRoot],
+    ports: &PortMap,
+    table: &[ProcessNode],
+    cwds: &HashMap<u32, String>,
+) -> HashMap<String, LiveServer> {
+    let mut live = HashMap::new();
+    let mut managed_pids = Vec::new();
+    for root in managed {
+        let tree = native::process_tree(root.pid, table);
+        let open: Vec<u16> = ports.iter().filter(|(_, owners)| owners.iter().any(|(pid, _)| tree.contains(pid))).map(|(port, _)| *port).collect();
+        let port = preferred_port(&open, root.expected_port);
+        let listener = port.and_then(|port| ports[&port].iter().map(|(pid, _)| *pid).find(|pid| tree.contains(pid)));
+        live.insert(root.project_id.clone(), LiveServer { pid: root.pid, port, listener, managed: true });
+        managed_pids.extend(tree);
     }
 
-    let ports_map = listening_ports();
-    let mut candidate_pids: Vec<u32> = Vec::new();
-    for &index in &pending {
-        let Some(port) = projects[index].port else { continue };
-        let Some(listeners) = ports_map.get(&port) else { continue };
-        for &(pid, _) in listeners {
-            if !candidate_pids.contains(&pid) {
-                candidate_pids.push(pid);
+    let mut external: HashMap<&str, Vec<(u16, u32)>> = HashMap::new();
+    for (&port, owners) in ports {
+        for (pid, command) in owners {
+            if managed_pids.contains(pid) {
+                continue;
+            }
+            let Some(cwd) = cwds.get(pid) else { continue };
+            let Some(project) = owner_of(projects, Path::new(cwd)) else { continue };
+            let is_dev_server = port < FIRST_EPHEMERAL_PORT
+                && port != INSPECTOR_PORT
+                && matches!(project.kind, ProjectKind::Service | ProjectKind::Notebook)
+                && Path::new(cwd).starts_with(&project.canonical_path)
+                && DEV_RUNTIMES.iter().any(|runtime| command.to_lowercase().starts_with(runtime));
+            if project.port == Some(port) || is_dev_server {
+                external.entry(&project.id).or_default().push((port, *pid));
             }
         }
     }
-    if candidate_pids.is_empty() {
-        return;
-    }
-
-    let cwds = process_cwds(&candidate_pids);
-    for index in pending {
-        let Some(port) = projects[index].port else { continue };
-        let Some(listeners) = ports_map.get(&port) else { continue };
-        let canonical = Path::new(&projects[index].canonical_path);
-        let is_match = listeners.iter().any(|(pid, _)| {
-            cwds.get(pid).is_some_and(|cwd| paths_overlap(Path::new(cwd), canonical))
-        });
-        if is_match {
-            projects[index].status = ProjectStatus::Running;
+    for project in projects {
+        if live.contains_key(&project.id) {
+            continue;
         }
+        let Some(found) = external.get(project.id.as_str()) else { continue };
+        let open: Vec<u16> = found.iter().map(|(port, _)| *port).collect();
+        let Some(port) = preferred_port(&open, project.port) else { continue };
+        let Some(pid) = found.iter().filter(|(candidate, _)| *candidate == port).map(|(_, pid)| *pid).min() else { continue };
+        live.insert(project.id.clone(), LiveServer { pid, port: Some(port), listener: Some(pid), managed: false });
     }
+    live
 }
 
-pub(crate) fn is_project_running(project: &Project) -> Option<u32> {
-    let port = project.port?;
-    let ports_map = listening_ports();
-    let listeners = ports_map.get(&port)?;
-    let pids = listeners.iter().map(|(pid, _)| *pid).collect::<Vec<_>>();
-    let cwds = process_cwds(&pids);
-    let canonical = Path::new(&project.canonical_path);
-    pids.into_iter()
-        .find(|pid| cwds.get(pid).is_some_and(|cwd| paths_overlap(Path::new(cwd), canonical)))
+/// Gana la carpeta más profunda: en un monorepo registrado junto a una de sus
+/// apps, el servidor es de la app, no de la raíz.
+fn owner_of<'a>(projects: &'a [Project], cwd: &Path) -> Option<&'a Project> {
+    projects.iter().filter(|project| paths_overlap(cwd, Path::new(&project.canonical_path))).max_by_key(|project| project.canonical_path.len())
+}
+
+/// Dirección en la que responde de verdad el servidor. `localhost` vale salvo que
+/// otro programa tenga el mismo número de puerto en la otra versión de IP: ahí el
+/// navegador podría acabar abriendo el proyecto equivocado.
+fn local_url(listener: u32, port: u16) -> String {
+    let shared = listening_ports().get(&port).is_some_and(|owners| {
+        let folder = |pid: u32| process_cwds(&[pid]).remove(&pid);
+        owners.len() > 1 && owners.iter().any(|(pid, _)| *pid != listener && folder(*pid) != folder(listener))
+    });
+    let host = match shared {
+        false => "localhost",
+        true if native::listens_only_on_ipv6(listener, port) => "[::1]",
+        true => "127.0.0.1",
+    };
+    format!("http://{host}:{port}")
+}
+
+/// Refleja en el proyecto lo que de verdad está en marcha: estado, puerto y URL.
+/// Solo para enseñarlo; en la base se conserva lo declarado.
+pub fn apply_live_state(project: &mut Project, server: Option<&LiveServer>) {
+    match server {
+        Some(server) => {
+            project.status = ProjectStatus::Running;
+            project.external = !server.managed;
+            project.port = server.port;
+            project.local_url = server.listener.zip(server.port).map(|(listener, port)| local_url(listener, port));
+        }
+        // El estado guardado en SQLite sobrevive a un cierre abrupto.
+        None if matches!(project.status, ProjectStatus::Running | ProjectStatus::Starting) => project.status = ProjectStatus::Stopped,
+        None => {}
+    }
 }

@@ -1,9 +1,9 @@
 //! Comandos del registro de proyectos: listar, registrar, reescanear y las
 //! banderas que se cambian desde la interfaz (fijado, archivado, naturaleza).
 use crate::domain::{ProcessInfo, Project, ProjectDetail, ProjectStatus, RegisterProjectRequest};
-use crate::probe::{is_project_running, update_projects_status_batch};
+use crate::monitor::live_project;
 use crate::scanner::{canonical_project_path, scan_project};
-use crate::{absolute_input_path, disk, storage, trusted_project_root, AppState, DeleteProjectRequest};
+use crate::{absolute_input_path, disk, trusted_project_root, AppState, DeleteProjectRequest};
 use chrono::Utc;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -80,42 +80,22 @@ pub fn register_project(request: RegisterProjectRequest, state: tauri::State<'_,
     let canonical_path = root.to_string_lossy().to_string();
     let name = request.name.filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| root.file_name().and_then(|name| name.to_str()).unwrap_or("Proyecto sin nombre").to_string());
-    let mut project = Project {
+    let project = Project {
         id: Uuid::new_v4().to_string(), name: name.trim().to_string(), path, canonical_path,
         project_type: scan.project_type, kind: scan.kind, frameworks: scan.frameworks, package_manager: scan.package_manager,
         dev_command: scan.dev_command, build_command: scan.build_command, test_command: scan.test_command,
         local_url: scan.local_url, port: scan.port, status: ProjectStatus::Stopped, last_used_at: None,
         disk_size_bytes: report.total_bytes, tags: request.tags.into_iter().map(|tag| tag.trim().to_string()).filter(|tag| !tag.is_empty()).collect(),
-        created_at: Utc::now().to_rfc3339(), last_error: None, is_pinned: false, is_archived: false,
+        created_at: Utc::now().to_rfc3339(), last_error: None, is_pinned: false, is_archived: false, external: false,
     };
-    if is_project_running(&project).is_some() {
-        project.status = ProjectStatus::Running;
-    }
     state.with_storage(|db| db.insert_project(&project))?;
-    Ok(project)
+    // Puede llevar rato en marcha desde una terminal.
+    Ok(live_project(&state, &project.id).map(|(live, _)| live).unwrap_or(project))
 }
 
 #[tauri::command(async)]
 pub fn get_project_detail(project_id: String, state: tauri::State<'_, AppState>) -> Result<ProjectDetail, String> {
     let mut project = state.with_storage(|db| db.get_project(&project_id))?;
-    let mut process_info = state.processes.get(&project_id);
-    if process_info.is_none() {
-        if let Some(pid) = is_project_running(&project) {
-            project.status = ProjectStatus::Running;
-            process_info = Some(ProcessInfo {
-                project_id: project_id.clone(),
-                pid,
-                // No lo lanzó el panel: la hora real se le pregunta al sistema. Antes
-                // se mostraba la fecha de registro del proyecto como «hora de inicio».
-                started_at: crate::probe::process_started_at(pid).unwrap_or_else(|| Utc::now().to_rfc3339()),
-                command: project.dev_command.clone().unwrap_or_else(|| {
-                    project.port.map(|p| format!("Servidor activo en puerto {p}")).unwrap_or_else(|| "Proceso activo".into())
-                }),
-            });
-        }
-    } else {
-        project.status = ProjectStatus::Running;
-    }
     // Un volumen externo desmontado o un `canonicalize` que cambia de destino no
     // pueden costar el registro del proyecto: antes se borraba la fila y con ella
     // sus etiquetas, su historial y su estado de fijado. Se marca el fallo y el
@@ -140,8 +120,25 @@ pub fn get_project_detail(project_id: String, state: tauri::State<'_, AppState>)
         }
     }
     let scan = scan_project(&root)?;
+    // Lo guardado envejece: la carpeta se acaba de leer, así que manda ella.
+    if (&project.dev_command, project.port) != (&scan.dev_command, scan.port) {
+        project.adopt_scan(&scan);
+        let _ = state.with_storage(|db| db.refresh_project_metadata(&project));
+    }
     let recent_commands = state.with_storage(|db| db.recent_commands(&project_id))?;
-    Ok(ProjectDetail { process: process_info, project, scan, recent_commands })
+    let (project, server) = live_project(&state, &project_id)?;
+    let process = state.processes.get(&project_id).or_else(|| {
+        server.map(|server| ProcessInfo {
+            project_id: project_id.clone(),
+            pid: server.pid,
+            started_at: crate::probe::process_started_at(server.pid).unwrap_or_else(|| Utc::now().to_rfc3339()),
+            command: match server.port {
+                Some(port) => format!("Arrancado fuera del panel · puerto {port}"),
+                None => "Arrancado fuera del panel".into(),
+            },
+        })
+    });
+    Ok(ProjectDetail { process, project, scan, recent_commands })
 }
 
 #[tauri::command(async)]
@@ -171,18 +168,10 @@ pub fn refresh_project(project_id: String, state: tauri::State<'_, AppState>) ->
     }
     project.path = root.to_string_lossy().to_string();
     project.canonical_path = root.to_string_lossy().to_string();
-    project.project_type = scan.project_type;
-    project.kind = scan.kind;
-    project.frameworks = scan.frameworks;
-    project.package_manager = scan.package_manager;
-    project.dev_command = scan.dev_command;
-    project.build_command = scan.build_command;
-    project.test_command = scan.test_command;
-    project.local_url = scan.local_url;
-    project.port = scan.port;
+    project.adopt_scan(&scan);
     project.disk_size_bytes = report.total_bytes;
     state.with_storage(|db| db.refresh_project_metadata(&project))?;
-    Ok(project)
+    Ok(live_project(&state, &project_id)?.0)
 }
 
 /// Reescanea todos los proyectos registrados y reescribe sus metadatos. Hace
@@ -214,23 +203,12 @@ pub fn refresh_all_projects(state: tauri::State<'_, AppState>) -> Result<Vec<Pro
         }
         project.path = root.to_string_lossy().to_string();
         project.canonical_path = root.to_string_lossy().to_string();
-        project.project_type = scan.project_type;
-        project.kind = scan.kind;
-        project.frameworks = scan.frameworks;
-        project.package_manager = scan.package_manager;
-        project.dev_command = scan.dev_command;
-        project.build_command = scan.build_command;
-        project.test_command = scan.test_command;
-        project.local_url = scan.local_url;
-        project.port = scan.port;
+        project.adopt_scan(&scan);
         // `project.disk_size_bytes` viaja sin tocar, así que se reescribe con el
         // valor que ya tenía en la base.
         let _ = state.with_storage(|db| db.refresh_project_metadata(&project));
     }
-    let mut refreshed = state.with_storage(|db| db.list_projects())?;
-    storage::mark_unavailable_projects(&mut refreshed);
-    update_projects_status_batch(&mut refreshed, &state.processes);
-    Ok(refreshed)
+    crate::monitor::live_projects(&state)
 }
 
 #[tauri::command(async)]

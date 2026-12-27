@@ -1,4 +1,5 @@
 use crate::domain::{CommandRecord, CommandSpec, LogEntry, ProcessInfo, Project, ProjectStatus};
+use crate::probe::ManagedRoot;
 use crate::storage::Storage;
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
@@ -59,9 +60,28 @@ struct CrashReport<'a> {
     exit_code: Option<i32>,
 }
 
+/// Qué hay que poner en marcha.
+#[derive(Debug, Clone)]
+pub struct Launch {
+    pub action: String,
+    pub script: Option<String>,
+    /// Puerto en el que se espera el servidor, si se conoce.
+    pub port: Option<u16>,
+    pub spec: CommandSpec,
+}
+
+/// Lo justo de un proceso administrado para volver a lanzarlo igual.
+#[derive(Debug, Clone)]
+pub struct Relaunch {
+    pub action: String,
+    pub script: Option<String>,
+}
+
 struct ManagedProcess {
     child: Child,
     action: String,
+    script: Option<String>,
+    expected_port: Option<u16>,
     project_name: String,
     info: ProcessInfo,
     command_record_id: String,
@@ -73,9 +93,9 @@ impl ProcessManager {
         app: AppHandle,
         storage: Arc<Mutex<Storage>>,
         project: Project,
-        action: String,
-        spec: CommandSpec,
+        launch: Launch,
     ) -> Result<ProcessInfo, String> {
+        let Launch { action, script, port: expected_port, spec } = launch;
         let reserved = self.starting.lock().unwrap_or_else(|error| error.into_inner()).insert(project.id.clone());
         if !reserved {
             return Err("Este proyecto ya se está iniciando.".into());
@@ -126,7 +146,7 @@ impl ProcessManager {
         let info = ProcessInfo { project_id: project.id.clone(), pid: child.id(), started_at, command: spec.display };
         if let Some(stdout) = child.stdout.take() { emit_reader(app.clone(), project.id.clone(), "stdout", stdout); }
         if let Some(stderr) = child.stderr.take() { emit_reader(app.clone(), project.id.clone(), "stderr", stderr); }
-        self.processes.lock().map_err(|_| "El administrador de procesos está ocupado.".to_string())?.insert(project.id.clone(), ManagedProcess { child, action, project_name: project.name.clone(), info: info.clone(), command_record_id });
+        self.processes.lock().map_err(|_| "El administrador de procesos está ocupado.".to_string())?.insert(project.id.clone(), ManagedProcess { child, action, script, expected_port, project_name: project.name.clone(), info: info.clone(), command_record_id });
         storage.lock().map_err(|_| "El almacenamiento local está ocupado.".to_string())?.update_status(&project.id, ProjectStatus::Running, None)?;
         let _ = app.emit(STATUS_EVENT, &info);
         self.monitor(app, storage, project.id);
@@ -158,6 +178,10 @@ impl ProcessManager {
             let _ = managed.child.kill();
         }
         let status = managed.child.wait().map_err(|error| format!("No se pudo esperar el proceso terminado: {error}"))?;
+        // Que termine el líder no implica que haya cerrado el servidor: con
+        // `pnpm run dev` el puerto lo tiene un nieto que puede tardar más, y
+        // reiniciar en ese hueco abría una segunda copia en otro puerto.
+        finish_group(group, STOP_GRACE_PERIOD);
         Ok((managed, status))
     }
 
@@ -165,6 +189,20 @@ impl ProcessManager {
     pub fn running(&self) -> Vec<(ProcessInfo, String)> {
         let processes = self.processes.lock().unwrap_or_else(|error| error.into_inner());
         processes.values().map(|process| (process.info.clone(), process.action.clone())).collect()
+    }
+
+    /// Raíces de los árboles de procesos del panel, para cruzarlas con los puertos.
+    pub fn roots(&self) -> Vec<ManagedRoot> {
+        let processes = self.processes.lock().unwrap_or_else(|error| error.into_inner());
+        processes
+            .iter()
+            .map(|(id, process)| ManagedRoot { project_id: id.clone(), pid: process.info.pid, expected_port: process.expected_port })
+            .collect()
+    }
+
+    pub fn relaunch(&self, project_id: &str) -> Option<Relaunch> {
+        let processes = self.processes.lock().ok()?;
+        processes.get(project_id).map(|process| Relaunch { action: process.action.clone(), script: process.script.clone() })
     }
 
     /// Detiene todo lo que lanzó el panel. Se usa al salir: cada servidor vive en
@@ -184,6 +222,7 @@ impl ProcessManager {
                 let _ = process.child.kill();
             }
             let code = process.child.wait().ok().and_then(|status| status.code());
+            finish_group(process.child.id(), deadline.saturating_duration_since(Instant::now()));
             if let Ok(database) = storage.lock() {
                 let _ = database.update_status(project_id, ProjectStatus::Stopped, None);
                 let _ = database.command_finished(&process.command_record_id, "stopped", code, None);
@@ -361,6 +400,29 @@ fn signal_group(group: u32, signal: Signal) {
 #[cfg(not(unix))]
 fn signal_group(_group: u32, _signal: Signal) {}
 
+/// Espera a que no quede nadie en el grupo y cierra por la fuerza a quien siga.
+/// Mientras tenga miembros, el sistema no reutiliza su identificador.
+fn finish_group(group: u32, grace: Duration) {
+    let deadline = Instant::now() + grace;
+    while group_alive(group) {
+        if Instant::now() >= deadline {
+            signal_group(group, Signal::Kill);
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(unix)]
+fn group_alive(group: u32) -> bool {
+    let Ok(group) = libc::pid_t::try_from(group) else { return false };
+    // SAFETY: la señal 0 no se entrega, solo comprueba que haya destinatario.
+    group > 1 && unsafe { libc::killpg(group, 0) } == 0
+}
+
+#[cfg(not(unix))]
+fn group_alive(_group: u32) -> bool { false }
+
 #[derive(Clone, Copy)]
 enum Signal {
     Terminate,
@@ -404,6 +466,8 @@ mod tests {
         manager.processes.lock().expect("registry").insert(id.into(), ManagedProcess {
             child,
             action: "dev".into(),
+            script: None,
+            expected_port: None,
             project_name: id.into(),
             info: ProcessInfo { project_id: id.into(), pid, started_at: "now".into(), command: "fixture".into() },
             command_record_id: format!("record-{id}"),
@@ -459,6 +523,27 @@ mod tests {
 
         // El nieto recibió la señal a través del grupo, no solo el hijo directo.
         assert!(!is_alive(grandchild), "el nieto siguió vivo tras detener el proyecto");
+    }
+
+    /// Reiniciar depende de esto: al volver de detener, el puerto ya está libre
+    /// aunque el servidor sea un nieto que tarda en cerrarse.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_waits_for_a_grandchild_that_outlives_its_leader() {
+        let manager = ProcessManager::default();
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("/bin/sh -c 'trap \"/bin/sleep 0.6; exit 0\" TERM; echo $$; while :; do /bin/sleep 0.1; done' & wait")
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .expect("start fixture shell");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("pid");
+        let grandchild: u32 = line.trim().parse().expect("parse pid");
+        register_fixture(&manager, "lento", child);
+        manager.stop_managed("lento").expect("stop");
+        assert!(!is_alive(grandchild), "el nieto seguía vivo al volver de detener");
     }
 
     /// Al salir de la app no puede quedar ningún servidor suelto.

@@ -245,7 +245,7 @@ mod tests {
             created_at: "".into(),
             last_error: None,
             is_pinned: false,
-            is_archived: false,
+            is_archived: false, external: false,
         };
 
         // Exact match

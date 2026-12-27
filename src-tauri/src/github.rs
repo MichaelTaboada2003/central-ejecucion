@@ -629,7 +629,7 @@ impl GitHubService {
             created_at: Utc::now().to_rfc3339(),
             last_error: None,
             is_pinned: false,
-            is_archived: false,
+            is_archived: false, external: false,
         };
 
         Ok(project)
