@@ -67,10 +67,12 @@ fn build_menu(app: &AppHandle, projects: &[Project]) -> tauri::Result<Menu<Wry>>
             submenu = submenu.text(format!("url:{}", project.id), "Abrir en el navegador");
         }
         submenu = submenu.text(format!("open:{}", project.id), "Ver en el panel");
-        // Lo que no lanzó el panel no se detiene desde el panel.
-        if state.processes.get(&project.id).is_some() {
-            submenu = submenu.separator().text(format!("stop:{}", project.id), "Detener");
-        }
+        // Lo que no lanzó el panel se confirma en la ventana.
+        submenu = submenu.separator();
+        submenu = match state.processes.get(&project.id) {
+            Some(_) => submenu.text(format!("stop:{}", project.id), "Detener"),
+            None => submenu.text(format!("confirm-stop:{}", project.id), "Detener…"),
+        };
         menu = menu.item(&submenu.build()?);
     }
     let startable: Vec<&Project> = projects.iter().filter(|project| can_start(project)).take(STARTABLE_LIMIT).collect();
@@ -146,7 +148,11 @@ fn handle(app: &AppHandle, id: &str) {
                 show_window(&app);
                 app.emit("tray://open-project", &project_id).map_err(|error| error.to_string())
             }
-            "stop" => run::stop_project(project_id, app.clone(), app.state()),
+            "stop" => run::stop_project(project_id, None, app.clone(), app.state()),
+            "confirm-stop" => {
+                show_window(&app);
+                app.emit("tray://confirm-stop", &project_id).map_err(|error| error.to_string())
+            }
             "run" => run::run_project(RunProjectRequest { project_id, action: "dev".into(), script: None }, app.clone(), app.state()).map(|_| ()),
             _ => Ok(()),
         };

@@ -400,6 +400,41 @@ fn signal_group(group: u32, signal: Signal) {
 #[cfg(not(unix))]
 fn signal_group(_group: u32, _signal: Signal) {}
 
+/// Cierra procesos que no lanzó el panel, uno a uno: su grupo puede incluir la
+/// terminal desde la que se iniciaron. La hora de arranque identifica a cada uno,
+/// por si su número se recicla mientras se espera.
+#[cfg(unix)]
+pub fn terminate(pids: &[u32]) -> Result<(), String> {
+    let started: Vec<(u32, i64)> = pids.iter().filter_map(|pid| Some((*pid, crate::native::started_at(*pid)?))).collect();
+    let alive = || started.iter().filter(|(pid, since)| crate::native::started_at(*pid) == Some(*since)).map(|(pid, _)| *pid).collect::<Vec<_>>();
+    let wait = |grace: Duration| {
+        let deadline = Instant::now() + grace;
+        while !alive().is_empty() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
+        alive()
+    };
+    for (signal, grace) in [(libc::SIGTERM, STOP_GRACE_PERIOD), (libc::SIGKILL, Duration::from_secs(1))] {
+        for pid in alive() {
+            let Ok(pid) = libc::pid_t::try_from(pid) else { continue };
+            if pid > 1 {
+                // SAFETY: llamada al sistema sin punteros; si ya no existe, falla.
+                unsafe { libc::kill(pid, signal) };
+            }
+        }
+        if wait(grace).is_empty() {
+            return Ok(());
+        }
+    }
+    let left = alive().iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    Err(format!("No se pudo cerrar el proceso {left}. Puede ser de otro usuario."))
+}
+
+#[cfg(not(unix))]
+pub fn terminate(_pids: &[u32]) -> Result<(), String> {
+    Err("Cerrar servidores ajenos no está disponible en este sistema.".into())
+}
+
 /// Espera a que no quede nadie en el grupo y cierra por la fuerza a quien siga.
 /// Mientras tenga miembros, el sistema no reutiliza su identificador.
 fn finish_group(group: u32, grace: Duration) {
@@ -544,6 +579,19 @@ mod tests {
         register_fixture(&manager, "lento", child);
         manager.stop_managed("lento").expect("stop");
         assert!(!is_alive(grandchild), "el nieto seguía vivo al volver de detener");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn terminates_a_foreign_process_even_if_it_ignores_the_request() {
+        let mut child = Command::new("/bin/sh").arg("-c").arg("trap '' TERM; echo ya; while :; do /bin/sleep 0.1; done").stdout(Stdio::piped()).spawn().expect("sh");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("ready");
+        let pid = child.id();
+        // Alguien tiene que recogerlo al morir, como haría su terminal.
+        let reaper = thread::spawn(move || child.wait());
+        terminate(&[pid]).expect("terminate");
+        assert!(!reaper.join().expect("join").expect("wait").success());
     }
 
     /// Al salir de la app no puede quedar ningún servidor suelto.

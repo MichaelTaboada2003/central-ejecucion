@@ -74,7 +74,7 @@ mod imp {
         }
     }
 
-    fn command_name(pid: u32) -> String {
+    pub fn command_name(pid: u32) -> String {
         let mut buffer = [0u8; 256];
         let written = unsafe { libc::proc_name(pid as c_int, buffer.as_mut_ptr().cast::<c_void>(), buffer.len() as u32) };
         String::from_utf8_lossy(&buffer[..written.max(0) as usize]).into_owned()
@@ -231,6 +231,7 @@ mod imp {
     use super::{Listener, ProcessNode, Usage};
 
     pub fn listeners() -> Option<Vec<Listener>> { None }
+    pub fn command_name(_pid: u32) -> String { String::new() }
     pub fn listens_only_on_ipv6(_pid: u32, _port: u16) -> bool { false }
     pub fn cwd(_pid: u32) -> Option<String> { None }
     pub fn started_at(_pid: u32) -> Option<i64> { None }
@@ -238,7 +239,7 @@ mod imp {
     pub fn usage(_pid: u32) -> Option<Usage> { None }
 }
 
-pub use imp::{cwd, listeners, listens_only_on_ipv6, process_table, started_at, usage};
+pub use imp::{command_name, cwd, listeners, listens_only_on_ipv6, process_table, started_at, usage};
 
 /// `root`, sus descendientes y los miembros del grupo que lidera. Un
 /// `npm run dev` reparte el trabajo entre nietos: medir solo al hijo directo

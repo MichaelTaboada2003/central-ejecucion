@@ -1,8 +1,9 @@
 //! Ejecución de comandos del proyecto y apertura de herramientas externas.
 use crate::domain::{PortInfo, ProcessInfo, ProjectStatus, RunProjectRequest};
-use crate::probe::{invalidate_probe_cache, LiveServer};
-use crate::process::Launch;
+use crate::probe::{external_processes, invalidate_probe_cache, ExternalServer, LiveServer};
+use crate::process::{self, Launch, STATUS_EVENT};
 use crate::{monitor, scanner};
+use tauri::Emitter;
 use crate::{ide, scanner::scan_project, trusted_project_root, AppState};
 
 #[tauri::command(async)]
@@ -64,28 +65,52 @@ fn launch(request: RunProjectRequest, preferred_port: Option<u16>, app: tauri::A
 
 fn started_elsewhere(name: &str, server: &LiveServer) -> String {
     let place = server.port.map(|port| format!(" en el puerto {port}")).unwrap_or_default();
-    format!("«{name}» ya está en marcha{place}, pero lo arrancó otro programa (PID {}). Ciérralo donde lo iniciaste para manejarlo desde aquí.", server.pid)
+    format!("«{name}» ya está en marcha{place}, pero lo arrancó otro programa (PID {}). Deténlo o reinícialo para manejarlo desde aquí.", server.pid)
 }
 
 #[tauri::command(async)]
-pub fn stop_project(project_id: String, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let result = state.processes.stop(&app, &state.storage, &project_id);
+pub fn stop_project(project_id: String, include_external: Option<bool>, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let result = if state.processes.get(&project_id).is_some() {
+        state.processes.stop(&app, &state.storage, &project_id)
+    } else {
+        stop_external(&project_id, include_external.unwrap_or(false), &state)
+    };
     invalidate_probe_cache();
+    let _ = app.emit(STATUS_EVENT, &project_id);
     result
 }
 
+/// Cierra lo que arrancó otro programa. Solo con el visto bueno del usuario.
+fn stop_external(project_id: &str, confirmed: bool, state: &AppState) -> Result<(), String> {
+    let (project, server) = monitor::live_project(state, project_id)?;
+    let server = server.ok_or("Este proyecto ya no está en marcha.")?;
+    if !confirmed {
+        return Err(started_elsewhere(&project.name, &server));
+    }
+    process::terminate(&external_processes(&project, &server))?;
+    state.with_storage(|db| db.update_status(project_id, ProjectStatus::Stopped, None))
+}
+
+/// Servidores del proyecto que no lanzó el panel, para enseñarlos antes de cerrarlos.
 #[tauri::command(async)]
-pub fn restart_project(project_id: String, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<ProcessInfo, String> {
+pub fn list_external_servers(project_id: String, state: tauri::State<'_, AppState>) -> Result<Vec<ExternalServer>, String> {
+    Ok(monitor::live_project(&state, &project_id)?.1.map(|server| server.external).unwrap_or_default())
+}
+
+#[tauri::command(async)]
+pub fn restart_project(project_id: String, include_external: Option<bool>, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<ProcessInfo, String> {
     let (project, server) = monitor::live_project(&state, &project_id)?;
+    let port = server.as_ref().and_then(|server| server.port);
     let Some(previous) = state.processes.relaunch(&project_id) else {
-        // Sin proceso propio no hay nada que detener. Antes se seguía adelante y
-        // quedaban dos copias del servidor, cada una en un puerto.
-        return match server {
-            Some(server) => Err(started_elsewhere(&project.name, &server)),
-            None => launch(RunProjectRequest { project_id, action: "dev".into(), script: None }, None, app, &state),
-        };
+        if server.is_some() {
+            // Antes de cerrar nada, que haya con qué volver a arrancarlo.
+            let root = trusted_project_root(&project)?;
+            scanner::command_for_action_on_port(&root, &scan_project(&root)?, "dev", None, port)?;
+            stop_external(&project_id, include_external.unwrap_or(false), &state)?;
+            invalidate_probe_cache();
+        }
+        return launch(RunProjectRequest { project_id, action: "dev".into(), script: None }, port, app, &state);
     };
-    let port = server.and_then(|server| server.port);
     state.processes.stop(&app, &state.storage, &project_id)?;
     invalidate_probe_cache();
     launch(RunProjectRequest { project_id, action: previous.action, script: previous.script }, port, app, &state)

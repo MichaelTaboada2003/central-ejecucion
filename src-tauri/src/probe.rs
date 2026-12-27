@@ -298,7 +298,7 @@ mod tests {
         let table = [node(10, 1), node(11, 10)];
         let projects = [project("radar", RADAR, Some(3000))];
         let live = resolve(&projects, &managed, &[(3001, 11, "node", RADAR), (9229, 11, "node", RADAR), (60_000, 11, "node", RADAR)], &table);
-        assert_eq!(live["radar"], LiveServer { pid: 10, port: Some(3001), listener: Some(11), managed: true });
+        assert_eq!(live["radar"], LiveServer { pid: 10, port: Some(3001), listener: Some(11), managed: true, external: vec![] });
         // Con el esperado abierto, gana aunque haya otros más bajos.
         let live = resolve(&projects, &managed, &[(3000, 11, "node", RADAR), (2999, 11, "node", RADAR)], &table);
         assert_eq!(live["radar"].port, Some(3000));
@@ -318,7 +318,13 @@ mod tests {
     fn finds_a_server_started_by_hand_on_another_port() {
         let projects = [project("radar", RADAR, Some(8000))];
         let live = resolve(&projects, &[], &[(8600, 7, "python3.12", RADAR), (54_000, 8, "node", RADAR), (7437, 9, "engram", RADAR)], &[]);
-        assert_eq!(live["radar"], LiveServer { pid: 7, port: Some(8600), listener: Some(7), managed: false });
+        assert_eq!(live["radar"], LiveServer {
+            pid: 7,
+            port: Some(8600),
+            listener: Some(7),
+            managed: false,
+            external: vec![ExternalServer { port: 8600, pid: 7, command: "python3.12".into() }],
+        });
         assert!(resolve(&projects, &[], &[(7437, 9, "engram", RADAR)], &[]).is_empty());
     }
 
@@ -342,6 +348,21 @@ mod tests {
         let _ = other.kill();
         let _ = other.wait();
         assert_eq!(urls, (format!("http://[::1]:{port}"), format!("http://127.0.0.1:{port}")));
+    }
+
+    /// Se cierra `pnpm run dev` entero, pero no la terminal ni el agente de donde
+    /// salió, aunque estén en la misma carpeta y corran sobre Node.
+    #[test]
+    fn closing_climbs_to_the_launcher_but_not_to_who_opened_it() {
+        let node = |pid, parent, group| ProcessNode { pid, parent, group };
+        // agente(5) → zsh(9) → pnpm(10) → node(11);  agente(5) → python(20)
+        let table = [node(5, 1, 5), node(9, 5, 9), node(10, 9, 9), node(11, 10, 9), node(20, 5, 20)];
+        let name = |pid| match pid { 9 => "zsh", 10 => "pnpm", 20 => "Python", _ => "node" }.to_string();
+        let root = |pid| job_root(pid, Path::new(RADAR), &table, |_| Some(RADAR.into()), name);
+        assert_eq!((root(11), root(20)), (10, 20));
+        // Un lanzador de otra carpeta mantiene más cosas que este proyecto.
+        let elsewhere = job_root(11, Path::new(RADAR), &table, |pid| Some(if pid == 10 { "/Users/ana/code" } else { RADAR }.into()), name);
+        assert_eq!(elsewhere, 11);
     }
 
     #[test]
@@ -398,8 +419,19 @@ pub struct LiveServer {
     pub port: Option<u16>,
     /// Proceso que tiene abierto ese puerto; con `pnpm run dev` es un nieto de `pid`.
     pub listener: Option<u32>,
-    /// Lo lanzó el panel, así que el panel puede detenerlo.
+    /// Lo lanzó el panel; lo demás solo se cierra si el usuario lo confirma.
     pub managed: bool,
+    /// Todos los servidores ajenos del proyecto: puede haber uno por carpeta.
+    pub external: Vec<ExternalServer>,
+}
+
+/// Un servidor del proyecto que el panel no lanzó.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalServer {
+    pub port: u16,
+    pub pid: u32,
+    pub command: String,
 }
 
 /// Puertos efímeros: canales internos de herramientas, no servidores que abrir.
@@ -441,11 +473,11 @@ fn resolve_live_servers(
         let open: Vec<u16> = ports.iter().filter(|(_, owners)| owners.iter().any(|(pid, _)| tree.contains(pid))).map(|(port, _)| *port).collect();
         let port = preferred_port(&open, root.expected_port);
         let listener = port.and_then(|port| ports[&port].iter().map(|(pid, _)| *pid).find(|pid| tree.contains(pid)));
-        live.insert(root.project_id.clone(), LiveServer { pid: root.pid, port, listener, managed: true });
+        live.insert(root.project_id.clone(), LiveServer { pid: root.pid, port, listener, managed: true, external: Vec::new() });
         managed_pids.extend(tree);
     }
 
-    let mut external: HashMap<&str, Vec<(u16, u32)>> = HashMap::new();
+    let mut external: HashMap<&str, Vec<ExternalServer>> = HashMap::new();
     for (&port, owners) in ports {
         for (pid, command) in owners {
             if managed_pids.contains(pid) {
@@ -459,7 +491,7 @@ fn resolve_live_servers(
                 && Path::new(cwd).starts_with(&project.canonical_path)
                 && DEV_RUNTIMES.iter().any(|runtime| command.to_lowercase().starts_with(runtime));
             if project.port == Some(port) || is_dev_server {
-                external.entry(&project.id).or_default().push((port, *pid));
+                external.entry(&project.id).or_default().push(ExternalServer { port, pid: *pid, command: command.clone() });
             }
         }
     }
@@ -467,13 +499,49 @@ fn resolve_live_servers(
         if live.contains_key(&project.id) {
             continue;
         }
-        let Some(found) = external.get(project.id.as_str()) else { continue };
-        let open: Vec<u16> = found.iter().map(|(port, _)| *port).collect();
+        let Some(mut found) = external.remove(project.id.as_str()) else { continue };
+        found.sort_unstable_by_key(|server| (server.port, server.pid));
+        let open: Vec<u16> = found.iter().map(|server| server.port).collect();
         let Some(port) = preferred_port(&open, project.port) else { continue };
-        let Some(pid) = found.iter().filter(|(candidate, _)| *candidate == port).map(|(_, pid)| *pid).min() else { continue };
-        live.insert(project.id.clone(), LiveServer { pid, port: Some(port), listener: Some(pid), managed: false });
+        let Some(pid) = found.iter().find(|server| server.port == port).map(|server| server.pid) else { continue };
+        live.insert(project.id.clone(), LiveServer { pid, port: Some(port), listener: Some(pid), managed: false, external: found });
     }
     live
+}
+
+/// Programas que lanzan al servidor y se quedan esperándolo.
+const LAUNCHERS: &[&str] = &["npm", "pnpm", "yarn", "npx", "uv", "poetry", "pipenv", "turbo", "make"];
+
+/// Desde dónde hay que cerrar un servidor ajeno: el `pnpm run dev` o el
+/// recargador que lo mantiene, no solo quien tiene el puerto. Se sube mientras
+/// sea el mismo trabajo (mismo grupo), corra en el proyecto y sea una herramienta
+/// de desarrollo; así nunca se alcanza la terminal ni el agente que lo inició.
+fn job_root(pid: u32, project: &Path, table: &[ProcessNode], cwd: impl Fn(u32) -> Option<String>, name: impl Fn(u32) -> String) -> u32 {
+    let node = |pid: u32| table.iter().find(|node| node.pid == pid);
+    let mut root = pid;
+    while let Some(parent) = node(root).and_then(|current| node(current.parent).filter(|parent| parent.pid > 1 && parent.group == current.group)) {
+        let command = name(parent.pid).to_lowercase();
+        let is_tool = DEV_RUNTIMES.iter().chain(LAUNCHERS).any(|tool| command.starts_with(tool));
+        if !is_tool || !cwd(parent.pid).is_some_and(|cwd| Path::new(&cwd).starts_with(project)) {
+            break;
+        }
+        root = parent.pid;
+    }
+    root
+}
+
+/// Procesos que hay que terminar para cerrar los servidores ajenos de un proyecto.
+pub fn external_processes(project: &Project, server: &LiveServer) -> Vec<u32> {
+    let table = native::process_table();
+    let mut pids = Vec::new();
+    for external in &server.external {
+        let root = job_root(external.pid, Path::new(&project.canonical_path), &table, native::cwd, native::command_name);
+        pids.extend(native::process_tree(root, &table));
+    }
+    pids.sort_unstable();
+    pids.dedup();
+    pids.retain(|pid| *pid > 1 && *pid != std::process::id());
+    pids
 }
 
 /// Gana la carpeta más profunda: en un monorepo registrado junto a una de sus

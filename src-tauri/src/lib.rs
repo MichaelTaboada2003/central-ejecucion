@@ -153,6 +153,7 @@ pub fn run() {
             commands::run::run_project,
             commands::run::stop_project,
             commands::run::restart_project,
+            commands::run::list_external_servers,
             commands::run::inspect_project_port,
             commands::run::list_listening_ports,
             commands::run::open_project_url,
