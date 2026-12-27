@@ -190,3 +190,6 @@ export function sortProjects(projects: Project[], sort: ProjectSort | null): Pro
     return diff ? diff * sign : byName(a, b)
   })
 }
+
+/** Por qué no se puede detener ni reiniciar desde aquí. */
+export const EXTERNAL_HINT = 'Lo arrancó otro programa: ciérralo donde lo iniciaste'

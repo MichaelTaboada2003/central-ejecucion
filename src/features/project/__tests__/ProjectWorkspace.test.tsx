@@ -108,6 +108,21 @@ describe('ProjectWorkspace: puerto y URL solo donde tienen sentido', () => {
     expect(screen.getByRole('button', { name: /abrir http/i })).toBeTruthy()
   })
 
+  it('un servicio arrancado por otro programa no se puede detener ni reiniciar desde aquí', () => {
+    montar({ project: proyecto({ status: 'running', external: true, port: 8600, localUrl: 'http://localhost:8600' }) })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /detener/i }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /reiniciar/i }).disabled).toBe(true)
+    expect(screen.getByText('Iniciado fuera del panel')).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /abrir http:\/\/localhost:8600/i }).disabled).toBe(false)
+  })
+
+  it('un proceso vivo que no escucha no ofrece una dirección que no existe', () => {
+    montar({ project: proyecto({ status: 'running', port: null, localUrl: null }) })
+    expect(screen.getByText('Sin puerto todavía')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /abrir http/i })).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /reiniciar/i }).disabled).toBe(false)
+  })
+
   it('un script no muestra puerto ni URL aunque la fila guarde uno viejo', () => {
     montar({
       project: proyecto({ kind: 'script', port: 3000, localUrl: 'http://localhost:3000' }),

@@ -56,6 +56,14 @@ describe('Dashboard', () => {
     expect(onQuickStop).toHaveBeenCalled()
   })
 
+  it('lo arrancado por otro programa se abre, pero no se detiene', async () => {
+    const { onQuickStop } = montar({ projects: [proyecto({ id: 'p1', name: 'web', status: 'running', external: true })] })
+    for (const boton of screen.getAllByRole<HTMLButtonElement>('button', { name: /detener/i })) expect(boton.disabled).toBe(true)
+    screen.getByRole('row', { name: 'Abrir web' }).focus()
+    await userEvent.keyboard('s')
+    expect(onQuickStop).not.toHaveBeenCalled()
+  })
+
   it('el arranque rápido solo se ofrece a los servicios', async () => {
     const usuario = userEvent.setup()
     const { onQuickRun } = montar()

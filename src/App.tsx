@@ -241,13 +241,15 @@ export default function App() {
 
   const handleStopAll = () =>
     action('stop-all', async () => {
-      const running = projects.filter(project => project.status === 'running')
+      // Lo que arrancó otro programa no es del panel: ni lo intenta.
+      const running = projects.filter(project => project.status === 'running' && !project.external)
+      if (!running.length) return notify('Lo que está en marcha se arrancó fuera del panel: ciérralo donde lo iniciaste.', 'info')
       const results = await Promise.allSettled(running.map(project => api.stopProject(project.id)))
       const failed = running.filter((_, index) => results[index].status === 'rejected')
       const stopped = running.length - failed.length
       if (stopped) notify(stopped === 1 ? '1 proyecto detenido.' : `${stopped} proyectos detenidos.`)
       if (failed.length) {
-        notify(`No se detuvo ${failed.map(project => project.name).join(', ')}: se lanzó fuera del panel.`, 'info')
+        notify(`No se detuvo ${failed.map(project => project.name).join(', ')}.`, 'error')
       }
     })
 

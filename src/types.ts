@@ -28,6 +28,8 @@ export interface Project {
   lastError: string | null
   isPinned?: boolean
   isArchived?: boolean
+  /** En marcha, pero arrancado por otro programa: el panel no puede detenerlo. */
+  external?: boolean
   /** Cómo trata el panel al proyecto. Se deduce del contenido de la carpeta en
    *  cada escaneo; no se puede forzar a mano. */
   kind?: ProjectKind

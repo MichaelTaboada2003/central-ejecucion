@@ -6,7 +6,7 @@ import { copyText } from '../../lib/clipboard'
 import { shortPath } from '../../lib/stack'
 import { ProjectAvatar } from '../../components/ProjectAvatar'
 import { kindMeta } from '../../lib/kindMeta'
-import { projectKind } from '../../lib/projects'
+import { EXTERNAL_HINT, projectKind } from '../../lib/projects'
 import type { Tab } from '../../hooks/useProjectDetail'
 import { clearProjectLogs, useProjectLogs } from '../../lib/logStore'
 import type { DiskReport, GitHubRepo, Project, ProjectDetail } from '../../types'
@@ -287,12 +287,12 @@ export function ProjectWorkspace({
         <div className="run-actions">
           {isRunning ? (
             <>
-              <button className="danger-outline" disabled={!!busy} onClick={onStop}>
+              <button className="danger-outline" disabled={!!busy || project.external} onClick={onStop} title={project.external ? EXTERNAL_HINT : undefined}>
                 <CircleStop size={16} /> Detener
               </button>
               {kind === 'service' && (
-                <button className="primary" disabled={!!busy} onClick={onRestart}>
-                  <RotateCcw size={16} /> Reiniciar
+                <button className="primary" disabled={!!busy || project.external} onClick={onRestart} title={project.external ? EXTERNAL_HINT : undefined}>
+                  <RotateCcw size={16} className={busy === 'restart' ? 'spin' : ''} /> Reiniciar
                 </button>
               )}
             </>
@@ -345,6 +345,20 @@ export function ProjectWorkspace({
             <span>
               Puerto: <strong>:{project.port}</strong>
             </span>
+          </>
+        )}
+        {isRunning && !project.port && servesOverHttp && !install.running && (
+          <>
+            <span className="divider" />
+            <span title="El proceso está vivo, pero no escucha en ningún puerto. Si no cambia, mira su salida en «Procesos y logs».">
+              Sin puerto todavía
+            </span>
+          </>
+        )}
+        {isRunning && project.external && (
+          <>
+            <span className="divider" />
+            <span title={EXTERNAL_HINT}>Iniciado fuera del panel</span>
           </>
         )}
         <span className="divider" />

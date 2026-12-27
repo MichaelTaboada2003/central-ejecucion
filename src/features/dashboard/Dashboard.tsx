@@ -5,7 +5,7 @@ import { openUrl } from '../../lib/openUrl'
 import { formatBytes, getStackClass } from '../../lib/format'
 import { METRICS_HISTORY, useProjectMetrics } from '../../lib/metricsStore'
 import { kindMeta } from '../../lib/kindMeta'
-import { projectKind, sortProjects, type ProjectSort, type SortKey, type StatusFilter } from '../../lib/projects'
+import { EXTERNAL_HINT, projectKind, sortProjects, type ProjectSort, type SortKey, type StatusFilter } from '../../lib/projects'
 import { shortPath } from '../../lib/stack'
 import { ProjectAvatar } from '../../components/ProjectAvatar'
 import { statusLabels } from '../../lib/labels'
@@ -85,14 +85,16 @@ function LiveTile({
           {url.replace(/^https?:\/\//, '')} <ArrowUpRight size={12} />
         </button>
       ) : (
-        <span className="live-address plain">{project.devCommand ?? 'sin puerto'}</span>
+        <span className="live-address plain" title="El proceso está vivo, pero no escucha en ningún puerto. Si no cambia, mira su salida.">
+          sin puerto todavía
+        </span>
       )}
       <button
         type="button"
         className="live-stop"
-        title={`Detener ${project.name}`}
+        title={project.external ? EXTERNAL_HINT : `Detener ${project.name}`}
         aria-label={`Detener ${project.name}`}
-        disabled={stopping}
+        disabled={stopping || project.external}
         onClick={e => onStop(project, e)}
       >
         <CircleStop size={15} />
@@ -179,8 +181,8 @@ const ProjectRow = memo(function ProjectRow({
         if (sibling instanceof HTMLElement && sibling.tabIndex === 0) sibling.focus()
         else if (e.key === 'Enter' || e.key === ' ') onSelect(project.id)
         else if (e.key.toLowerCase() === 'p') onTogglePin(project)
-        else if (e.key.toLowerCase() === 's' && !working && isRunning) onQuickStop(project)
-        else if (e.key.toLowerCase() === 's' && !working && startable) onQuickRun(project)
+        else if (e.key.toLowerCase() === 's' && !working && isRunning && !project.external) onQuickStop(project)
+        else if (e.key.toLowerCase() === 's' && !working && startable && !isRunning) onQuickRun(project)
         else return
         e.preventDefault()
       }}
@@ -247,8 +249,8 @@ const ProjectRow = memo(function ProjectRow({
         {isRunning ? (
           <button
             className="danger-outline quick-run"
-            title="Detener servidor"
-            disabled={working}
+            title={project.external ? EXTERNAL_HINT : 'Detener servidor'}
+            disabled={working || project.external}
             onClick={e => onQuickStop(project, e)}
           >
             <CircleStop size={13} />
